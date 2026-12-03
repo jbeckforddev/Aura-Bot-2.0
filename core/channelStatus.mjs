@@ -52,6 +52,53 @@ export async function resolveChannel(ctx, target) {
 }
 
 
+// Web MEX operation and response shape cross-checked against wappmeow:
+// spec/mex/index.js; src/client/newsletter/admin.ts and parse.ts.
+const STATUS_CAPABILITY_QUERY = "9801384413216421";
+const STATUS_CAPABILITY = "CHANNEL_STATUS_PRODUCER";
+function child(node,tag) {
+  return Array.isArray(node?.content) ? node.content.find(n=>n?.tag===tag) : undefined;
+}
+export async function getChannelStatusCapability(sock,jid,deps) {
+  if(typeof sock.query!=="function") throw new Error("No se puede consultar la capacidad de estados de canal.");
+  try {
+    const response=await sock.query({
+      tag:"iq",attrs:{type:"get",to:"s.whatsapp.net",xmlns:"w:mex"},
+      content:[{tag:"query",attrs:{query_id:STATUS_CAPABILITY_QUERY},content:deps.encodeJson({variables:{newsletter_id:jid}})}],
+    },10000);
+    const result=child(response,"result");
+    if(!result?.content) return {state:"unknown"};
+    const parsed=deps.decodeJson(result.content);
+    if(parsed.errors?.length) return {state:"unknown"};
+    const caps=parsed.data?.xwa2_newsletter_admin?.capabilities;
+    if(!Array.isArray(caps)||!caps.every(c=>typeof c==="string")) return {state:"unknown"};
+    return {state:caps.includes(STATUS_CAPABILITY)?"enabled":"disabled"};
+  } catch {
+    return {state:"unknown"};
+  }
+}
+function serverStatusId(value) {
+  const id=String(value??"");
+  return /^\d+$/.test(id)&&Number(id)>=99&&Number(id)<=2147476647 ? id : null;
+}
+export async function fetchChannelStatuses(sock,jid) {
+  const response=await sock.query({
+    tag:"iq",attrs:{type:"get",to:"s.whatsapp.net",xmlns:"newsletter"},
+    content:[{tag:"statuses",attrs:{type:"jid",jid,count:"20"}}],
+  },10000);
+  const list=child(response,"statuses");
+  if(!list || (list.attrs?.jid && list.attrs.jid!==jid)) throw new Error("WhatsApp no devolvió una lista válida de estados.");
+  return (Array.isArray(list.content)?list.content:[]).filter(n=>n?.tag==="status"&&!n.attrs?.edit)
+    .map(n=>({id:n.attrs?.id,serverId:serverStatusId(n.attrs?.server_id)}));
+}
+export async function inspectChannelStatus(ctx,target,deps,messageId) {
+  const jid=await resolveChannel(ctx,target);
+  const capability=await getChannelStatusCapability(ctx.sock,jid,deps);
+  let statuses=null;
+  try { statuses=await fetchChannelStatuses(ctx.sock,jid); } catch {}
+  const found=messageId&&statuses!==null ? statuses.some(s=>s.serverId&&(s.id===messageId||s.serverId===messageId)) : null;
+  return {capability:capability.state,count:statuses?.length??null,found};
+}
 const CHANNEL_MEDIA_PATH = Object.freeze({image:"image",video:"video",audio:"audio"});
 const NEWSLETTER_STATUS_ATTRIBUTION = 9;
 function whatsappHost(host) {
@@ -207,9 +254,16 @@ export async function sendChannelWithAck(sock,jid,payload,id,clock={setTimeout,c
     if(frame.attrs.from && frame.attrs.from!==jid) return;
     resolveAck(frame.attrs);
   };
-  let echoId;
+  let echoId,echoTimer,resolveEcho;
+  const echo=new Promise(resolve=>{resolveEcho=resolve;});
   const onStatus=frame=>{
-    if(frame?.tag==="status" && frame.attrs?.from===jid && frame.attrs.id===id && frame.attrs.server_id) echoId=frame.attrs.server_id;
+    if(frame?.tag!=="status"||frame.attrs?.from!==jid||frame.attrs.id!==id) return;
+    const value=serverStatusId(frame.attrs.server_id);
+    if(value){echoId=value;resolveEcho(value);}
+    // ACK only the correlated inbound status, not unrelated traffic.
+    const attrs={id:frame.attrs.id,to:jid,class:"status"};
+    if(frame.attrs.type) attrs.type=frame.attrs.type;
+    void Promise.resolve(sock.sendNode({tag:"ack",attrs})).catch(()=>undefined);
   };
   sock.ws.on("CB:ack",listener);
   sock.ws.on("CB:status",onStatus);
@@ -218,14 +272,33 @@ export async function sendChannelWithAck(sock,jid,payload,id,clock={setTimeout,c
     timer=clock.setTimeout(()=>resolveAck(null),20000);
     const attrs=await ack;
     if(!attrs) throw new Error("WhatsApp no confirmó el estado temporal (ACK status). No se reenvió como publicación normal.");
-    if(attrs.error) {
+    if(attrs.error||Number(attrs.application_error)>0) {
       const detail=attrs.application_error?" / "+attrs.application_error:"";
       const hint=["401","403","not-authorized","forbidden"].includes(String(attrs.error))?" Comprueba que el canal tenga habilitados los estados temporales.":"";
-      throw new Error("WhatsApp rechazó el estado temporal: "+attrs.error+detail+hint);
+      throw new Error("WhatsApp rechazó el estado temporal: "+(attrs.error||"error de aplicación")+detail+hint);
     }
-    return {serverId:attrs.server_id||echoId||null,messageId:id};
+    let candidate=serverStatusId(attrs.server_id)||echoId;
+    if(!candidate) {
+      echoTimer=clock.setTimeout(()=>resolveEcho(null),8000);
+      candidate=await echo;
+    }
+    // An ACK (even with a server id) is not proof that the state is stored.
+    // Match the exact stanza id or the server id from its correlated ACK/echo.
+    let readSucceeded=false;
+    for(let attempt=0;attempt<3;attempt++){
+      try {
+        const statuses=await fetchChannelStatuses(sock,jid);
+        readSucceeded=true;
+        const found=statuses.find(s=>s.serverId&&(s.id===id||(candidate&&s.serverId===candidate)));
+        if(found) return {serverId:found.serverId,messageId:id,verified:true};
+      } catch {}
+      candidate=candidate||echoId;
+      if(attempt<2) await (deps.sleep ? deps.sleep(1200) : Promise.resolve());
+    }
+    throw new Error("ACK recibido, pero estado NO VERIFICADO: "+(readSucceeded?"no aparece en la lista de estados del canal":"no se pudo consultar la lista de estados")+"; ID de envío: "+id+". No se reenviará automáticamente.");
   } finally {
     if(timer!==undefined) clock.clearTimeout(timer);
+    if(echoTimer!==undefined) clock.clearTimeout(echoTimer);
     sock.ws.off("CB:ack",listener);
     sock.ws.off("CB:status",onStatus);
   }
@@ -233,6 +306,9 @@ export async function sendChannelWithAck(sock,jid,payload,id,clock={setTimeout,c
 
 export async function publishChannelStatus(ctx, target, currentMessage, quotedMessage, quotedCtx, deps) {
   const jid = await resolveChannel(ctx, target);
+  const capability=await getChannelStatusCapability(ctx.sock,jid,deps);
+  if(capability.state==="disabled") throw new Error("Este canal no tiene CHANNEL_STATUS_PRODUCER habilitado por WhatsApp. Ser administrador no basta; el servidor puede descartar los estados.");
+  if(capability.state==="unknown") throw new Error("No se pudo verificar CHANNEL_STATUS_PRODUCER en WhatsApp. No se enviará un estado sin comprobar esta capacidad.");
   const mediaKeys = ["imageMessage", "videoMessage", "ptvMessage", "audioMessage", "documentMessage", "stickerMessage"];
   const direct = mediaKeys.some(key => currentMessage?.[key]);
   const message = direct ? currentMessage : quotedMessage;

@@ -7,7 +7,7 @@ import {
 } from "baileys";
 import { setDefaultResultOrder } from "node:dns";
 import { createHash, randomBytes } from "node:crypto";
-import { parseChannelTarget, publishChannelStatus } from "../../core/channelStatus.mjs";
+import { parseChannelTarget, publishChannelStatus, inspectChannelStatus } from "../../core/channelStatus.mjs";
 import type { CommandContext } from "../../types/commands.d.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { t } from "../../src/langs/index.ts";
@@ -289,9 +289,7 @@ export default {
       );
 
       if (channel) {
-        const status = await publishChannelStatus(
-          ctx, channel, currentMessage, quotedMsg, quotedCtx,
-          {
+        const channelDeps = {
             download: (source: WAMessage) =>
               downloadMediaMessage(source, "buffer", {}, {
                 logger: sock.logger,
@@ -310,11 +308,20 @@ export default {
             parseUrl: (value: string) => new URL(value),
             concat: (chunks: Uint8Array[]) => Buffer.concat(chunks),
             decodeBase64: (value: string) => Buffer.from(value, "base64"),
-          },
-        );
+            encodeJson: (value: unknown) => Buffer.from(JSON.stringify(value), "utf8"),
+            decodeJson: (value: string | Uint8Array) => JSON.parse(typeof value === "string" ? value : Buffer.from(value).toString("utf8")),
+            sleep: (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+        };
+        const check = channel.text.match(/^--(?:check|diagnostico)(?:\s+(\S+))?$/i);
+        if (check) {
+          const report = await inspectChannelStatus(ctx, channel, channelDeps, check[1]);
+          const capability = report.capability === "enabled" ? "Habilitado" : report.capability === "disabled" ? "No habilitado" : "No verificable";
+          return await ctx.reply({text: `╭〔 ${fytBold("DIAGNÓSTICO DE ESTADOS")} 〕⬣\n┃ • CHANNEL_STATUS_PRODUCER: ${capability}\n┃ • Estados consultados: ${report.count ?? "No verificable"}${check[1] ? `\n┃ • ID solicitado: ${report.found === true ? "Encontrado" : report.found === false ? "No encontrado" : "No verificable"}` : ""}\n╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`});
+        }
+        const status = await publishChannelStatus(ctx, channel, currentMessage, quotedMsg, quotedCtx, channelDeps);
         await ctx.react("✅").catch(() => undefined);
         return await ctx.reply({
-          text: `╭〔 ✅ ${fytBold("ESTADO DE CANAL PUBLICADO")} 〕⬣\n┃ • *Duración:* 24 h\n┃ • *${status.serverId ? "ID de estado" : "ID de envío"}:* \`${status.serverId || status.messageId}\`\n╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
+          text: `╭〔 ✅ ${fytBold("ESTADO DE CANAL PUBLICADO")} 〕⬣\n┃ • *Duración:* 24 h\n┃ • *Verificación:* Encontrado en el servidor\n┃ • *ID de estado:* \`${status.serverId}\`\n╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
         });
       }
 

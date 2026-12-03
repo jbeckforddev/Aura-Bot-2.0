@@ -16,8 +16,8 @@ async function tests(api) {
   const clock={setTimeout:()=>1,clearTimeout:()=>{}};
   const instant={setTimeout:fn=>{fn();return 1},clearTimeout:()=>{}};
   const digest={toString:()=>"hash",equals:()=>true};
-  const deps={clock,newId:()=>"ABC",isSelf:()=>false,download:async()=>new Uint8Array([1]),convert:async()=>new Uint8Array([2]),hash:()=>digest,encode:v=>v,decodeBase64:v=>v,timeout:()=>undefined,parseUrl:v=>({protocol:"https:",hostname:v.split("/")[2],href:v}),concat:chunks=>new Uint8Array(chunks.flatMap(x=>[...x])),fetch:async(url,options)=>{uploads.push({url,options});return {ok:true,json:async()=>({url:"https://mmg.whatsapp.net/m1/a",direct_path:"/m1/a",handle:"real-cdn-handle"})};}};
-  const sock={newsletterMetadata:async()=>({id:jid,viewer_metadata:{role:"ADMIN"}}),query:async()=>({content:[{tag:"media_conn",attrs:{auth:"a"},content:[{tag:"host",attrs:{hostname:"bad.example"}},{tag:"host",attrs:{hostname:"mmg.whatsapp.net"}}]}]}),ws:{on:(ev,fn)=>{if(!events.has(ev))events.set(ev,new Set());events.get(ev).add(fn);},off:(ev,fn)=>events.get(ev)?.delete(fn)},sendMessage:async()=>{throw Error("ordinary message forbidden")},sendNode:async node=>{nodes.push(node);emit("CB:ack",{tag:"ack",attrs:{id:node.attrs.id,from:jid,class:"status",server_id:"321"}});}};
+  const deps={clock,sleep:async()=>{},encodeJson:v=>JSON.stringify(v),decodeJson:v=>JSON.parse(v),newId:()=>"ABC",isSelf:()=>false,download:async()=>new Uint8Array([1]),convert:async()=>new Uint8Array([2]),hash:()=>digest,encode:v=>v,decodeBase64:v=>v,timeout:()=>undefined,parseUrl:v=>({protocol:"https:",hostname:v.split("/")[2],href:v}),concat:chunks=>new Uint8Array(chunks.flatMap(x=>[...x])),fetch:async(url,options)=>{uploads.push({url,options});return {ok:true,json:async()=>({url:"https://mmg.whatsapp.net/m1/a",direct_path:"/m1/a",handle:"real-cdn-handle"})};}};
+  const sock={newsletterMetadata:async()=>({id:jid,viewer_metadata:{role:"ADMIN"}}),query:async node=>{if(node.attrs.xmlns==="w:mex")return {content:[{tag:"result",content:JSON.stringify({data:{xwa2_newsletter_admin:{capabilities:["CHANNEL_STATUS_PRODUCER"]}}})}]};if(node.attrs.xmlns==="newsletter")return {content:[{tag:"statuses",attrs:{jid},content:[{tag:"status",attrs:{id:"ABC",server_id:"321"}}]}]};return {content:[{tag:"media_conn",attrs:{auth:"a"},content:[{tag:"host",attrs:{hostname:"bad.example"}},{tag:"host",attrs:{hostname:"mmg.whatsapp.net"}}]}]};},ws:{on:(ev,fn)=>{if(!events.has(ev))events.set(ev,new Set());events.get(ev).add(fn);},off:(ev,fn)=>events.get(ev)?.delete(fn)},sendMessage:async()=>{throw Error("ordinary message forbidden")},sendNode:async node=>{nodes.push(node);emit("CB:ack",{tag:"ack",attrs:{id:node.attrs.id,from:jid,class:"status",server_id:"321"}});}};
   const ctx={sock,from:group,msg:{key:{id:"media",remoteJid:group,fromMe:true}}};
   const other={...ctx,isOwner:true,isBotUser:true,msg:{key:{remoteJid:group,fromMe:false}}};
   const local={sock,from:jid,msg:{key:{id:"local",remoteJid:jid,fromMe:false}}};
@@ -61,6 +61,30 @@ async function tests(api) {
   const raw={...deps,fetch:async()=>({ok:true,body:[new Uint8Array([1,2])]})};
   ok((await api.downloadChannelMedia({key:{remoteJid:jid}},{url:"https://mmg.whatsapp.net/m1/a"},raw)).length===2,"raw download");
   await rejects(()=>api.downloadChannelMedia({key:{remoteJid:jid}},{url:"https://evil.example/a"},raw),"reject untrusted host");
+
+  ok(status.verified===true,"server readback required");
+  const noCapability={...sock,query:async node=>({content:[{tag:"result",content:JSON.stringify({data:{xwa2_newsletter_admin:{capabilities:[]}}})}]})};
+  const unknownCapability={...sock,query:async()=>({content:[]})};
+  const beforeDisabled=nodes.length;
+  await rejects(()=>api.publishChannelStatus({...ctx,sock:noCapability},target,{},undefined,undefined,deps),"disabled gate",/no tiene CHANNEL_STATUS_PRODUCER/);
+  await rejects(()=>api.publishChannelStatus({...ctx,sock:unknownCapability},target,{},undefined,undefined,deps),"unknown gate",/No se pudo verificar CHANNEL_STATUS_PRODUCER/);
+  ok(nodes.length===beforeDisabled,"never send if capability unavailable");
+  const inspect=await api.inspectChannelStatus(local,localTarget,deps,"ABC");
+  ok(inspect.capability==="enabled"&&inspect.count===1&&inspect.found===true,"read-only inspect");
+  const noEcho={...sock,sendNode:async n=>emit("CB:ack",{tag:"ack",attrs:{id:n.attrs.id,class:"status",from:jid}})};
+  ok((await api.sendChannelWithAck(noEcho,jid,{text:"x"},"ABC",instant,deps)).serverId==="321","readback finds exact id without ack id");
+  const empty={...noEcho,query:async()=>({content:[{tag:"statuses",attrs:{jid},content:[]}]})};
+  await rejects(()=>api.sendChannelWithAck(empty,jid,{text:"x"},"ABC",instant,deps),"ack without stored status",/NO VERIFICADO/);
+  const wrong={...sock,query:async()=>({content:[{tag:"statuses",attrs:{jid},content:[{tag:"status",attrs:{id:"OTHER",server_id:"999"}}]}]})};
+  await rejects(()=>api.sendChannelWithAck(wrong,jid,{text:"x"},"ABC",clock,deps),"unrelated list status not accepted",/NO VERIFICADO/);
+  const appError={...sock,sendNode:async n=>emit("CB:ack",{tag:"ack",attrs:{id:n.attrs.id,class:"status",application_error:"7"}})};
+  await rejects(()=>api.sendChannelWithAck(appError,jid,{text:"x"},"ABC",instant,deps),"application error",/error de aplicación/);
+  const unreadable={...sock,query:async()=>({content:[]})};
+  await rejects(()=>api.sendChannelWithAck(unreadable,jid,{text:"x"},"ABC",clock,deps),"unknown list is not success",/no se pudo consultar/);
+  const lateEcho={...sock,sendNode:async n=>{if(n.tag==="ack")return;emit("CB:ack",{tag:"ack",attrs:{id:n.attrs.id,class:"status",from:jid}});emit("CB:status",{tag:"status",attrs:{id:n.attrs.id,from:jid,server_id:"321"}});}};
+  ok((await api.sendChannelWithAck(lateEcho,jid,{text:"x"},"ABC",instant,deps)).verified,"correlated echo with readback");
+  ok([...events.values()].every(s=>s.size===0),"all new listeners cleaned");
+
   return count;
 }
 test("native newsletter status transport, authorization and ACK", async () => { await tests(api); });
