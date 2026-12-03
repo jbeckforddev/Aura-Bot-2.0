@@ -10,7 +10,7 @@ export function parseChannelTarget(input, from) {
   if (jid) return { type: "jid", value: token.toLowerCase(), text: match?.[2]?.trim() || "" };
   if (link) return { type: "invite", value: link[1], text: match?.[2]?.trim() || "" };
   if (explicit) throw new Error("Indica un enlace de WhatsApp Channels o un ID @newsletter válido.");
-  if (/^\d+@newsletter$/i.test(from)) return { type: "jid", value: from.toLowerCase(), text: value };
+  if (/^\d+@newsletter$/i.test(from)) return { type: "jid", value: from.toLowerCase(), text: value, direct: true };
   return null;
 }
 
@@ -19,8 +19,16 @@ function channelRole(meta) {
 }
 
 export async function resolveChannel(ctx, target) {
-  if (!ctx.isOwner && !ctx.isCoOwner && !ctx.isMod && !ctx.isBotUser) {
-    throw new Error("Solo el dueño, co-owners, moderadores o la cuenta del bot pueden publicar en canales.");
+  // Only a post originating in the destination channel is implicitly authorized.
+  // Subscribers cannot publish posts there. External destinations require the
+  // identity of this exact socket, not global owner/mod/bot-user flags.
+  const direct = target.direct === true &&
+    target.type === "jid" &&
+    /^\d+@newsletter$/.test(ctx.from) &&
+    ctx.from === target.value &&
+    ctx.msg?.key?.remoteJid === ctx.from;
+  if (!direct && ctx.msg?.key?.fromMe !== true) {
+    throw new Error("Para publicar mediante enlace o ID, el comando debe enviarse desde la misma cuenta de WhatsApp de esta sesión del bot.");
   }
   const sock = ctx.sock;
   if (typeof sock.newsletterMetadata !== "function") throw new Error("Baileys no dispone de metadatos de canales.");
