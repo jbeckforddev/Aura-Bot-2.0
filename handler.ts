@@ -6,6 +6,7 @@ import {
   proto,
 } from "baileys";
 import { cmdLog } from "./core/logger.ts";
+import { handleChannelStatus } from "./cmd/group/gstatus.ts";
 import {
   NOT_CMD_FOUND,
   ERROR_CMD,
@@ -453,6 +454,11 @@ async function handleMessageInternal(
     const msg = rawMsg;
     const from = msg.key?.remoteJid;
     if (!from) return;
+    if (from.endsWith("@newsletter")) {
+      const pluginMap = runtimeOptions.getPlugins?.() ?? plugins;
+      await handleChannelStatus(sock, msg, prefixes, (name) => pluginMap.has(name));
+      return;
+    }
     if (await handleGroupStatus(sock, msg, runtimeDb)) return;
     if (from === "status@broadcast") return;
 
@@ -1496,7 +1502,7 @@ export async function handleMessage(
   const runtimeDb = runtimeOptions.db ?? db;
   let language = "es";
 
-  if (from && from !== "status@broadcast") {
+  if (from && from !== "status@broadcast" && !from.endsWith("@newsletter")) {
     const isGroup = from.endsWith("@g.us");
     const senderJid = isGroup
       ? rawMsg.key?.participant || rawMsg.participant || ""
