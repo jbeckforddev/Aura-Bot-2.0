@@ -1,0 +1,123 @@
+// Channel publications are separate from WhatsApp group status messages.
+export function parseChannelTarget(input, from) {
+  const value = input.trim();
+  const explicit = /^--channel(?:\s+|$)|^--canal(?:\s+|$)/i.test(value);
+  const rest = explicit ? value.replace(/^--(?:channel|canal)(?:\s+|$)/i, "").trim() : value;
+  const match = rest.match(/^(\S+)(?:\s+([\s\S]*))?$/);
+  const token = match?.[1] || "";
+  const jid = token.match(/^\d+@newsletter$/i);
+  const link = token.match(/^(?:https?:\/\/)?(?:www\.)?whatsapp\.com\/channel\/([A-Za-z0-9_-]{8,})\/?(?:\?[^\s#]*)?$/i);
+  if (jid) return { type: "jid", value: token.toLowerCase(), text: match?.[2]?.trim() || "" };
+  if (link) return { type: "invite", value: link[1], text: match?.[2]?.trim() || "" };
+  if (explicit) throw new Error("Indica un enlace de WhatsApp Channels o un ID @newsletter válido.");
+  if (/^\d+@newsletter$/i.test(from)) return { type: "jid", value: from.toLowerCase(), text: value };
+  return null;
+}
+
+function channelRole(meta) {
+  return String(meta?.viewer_metadata?.role || meta?.thread_metadata?.viewer_metadata?.role || meta?.role || "").toUpperCase();
+}
+
+export async function resolveChannel(ctx, target) {
+  if (!ctx.isOwner && !ctx.isCoOwner && !ctx.isMod && !ctx.isBotUser) {
+    throw new Error("Solo el dueño, co-owners, moderadores o la cuenta del bot pueden publicar en canales.");
+  }
+  const sock = ctx.sock;
+  if (typeof sock.newsletterMetadata !== "function") throw new Error("Baileys no dispone de metadatos de canales.");
+  const meta = await sock.newsletterMetadata(target.type, target.value);
+  const jid = String(meta?.id || meta?.jid || "");
+  if (!/^\d+@newsletter$/.test(jid) || (target.type === "jid" && jid !== target.value)) {
+    throw new Error("No se pudo verificar el canal solicitado.");
+  }
+  let role = channelRole(meta);
+  if (!role && target.type === "invite") {
+    const details = await sock.newsletterMetadata("jid", jid);
+    if (String(details?.id || details?.jid || "") !== jid) throw new Error("No se pudo verificar el canal por ID.");
+    role = channelRole(details);
+  }
+  if (role !== "OWNER" && role !== "ADMIN") {
+    throw new Error("La sesión actual debe ser administradora o propietaria del canal.");
+  }
+  return jid;
+}
+
+export async function buildChannelPayload(message, source, caption, deps) {
+  const text = caption.trim();
+  if (!message) {
+    if (!text) throw new Error("Escribe un texto o responde a un mensaje multimedia.");
+    return { text };
+  }
+  const media = message.imageMessage || message.videoMessage || message.ptvMessage || message.audioMessage || message.documentMessage || message.stickerMessage;
+  if (!media) {
+    const quoted = String(message.conversation || message.extendedTextMessage?.text || "").trim();
+    if (!text && !quoted) throw new Error("El mensaje citado no contiene texto ni un medio compatible.");
+    return { text: text || quoted };
+  }
+  if (!source?.key?.id) throw new Error("No se pudo identificar el medio.");
+  const buffer = await deps.download(source);
+  if (!buffer?.length) throw new Error("El medio descargado está vacío.");
+  const mimetype = media.mimetype || undefined;
+  const finalCaption = text || String(media.caption || "").trim();
+  if (message.imageMessage || (message.documentMessage && mimetype?.startsWith("image/"))) {
+    return { image: buffer, ...(mimetype ? { mimetype } : {}), ...(finalCaption ? { caption: finalCaption } : {}) };
+  }
+  if (message.videoMessage || message.ptvMessage || (message.documentMessage && mimetype?.startsWith("video/"))) {
+    return { video: buffer, ...(mimetype ? { mimetype } : {}), ...(finalCaption ? { caption: finalCaption } : {}) };
+  }
+  if (message.audioMessage || (message.documentMessage && mimetype?.startsWith("audio/"))) {
+    if (text) throw new Error("Los audios del canal no admiten texto adjunto; publica el texto por separado.");
+    const audio = await deps.convert(buffer);
+    if (!audio?.length) throw new Error("No se pudo convertir el audio.");
+    return { audio, mimetype: "audio/ogg; codecs=opus", ptt: true };
+  }
+  if (message.stickerMessage) {
+    if (text) throw new Error("Los stickers del canal no admiten texto adjunto; publica el texto por separado.");
+    return { sticker: buffer };
+  }
+  return { document: buffer, mimetype: mimetype || "application/octet-stream", fileName: media.fileName || "archivo", ...(finalCaption ? { caption: finalCaption } : {}) };
+}
+
+export async function sendChannelWithAck(sock, jid, payload, id, clock = { setTimeout, clearTimeout }) {
+  if (!sock.ws || typeof sock.ws.on !== "function" || typeof sock.ws.off !== "function") {
+    throw new Error("La sesión no permite comprobar la confirmación del canal.");
+  }
+  let timer;
+  let resolveAck;
+  const ack = new Promise(resolve => { resolveAck = resolve; });
+  const listener = node => {
+    if (node?.attrs?.id === id) resolveAck(node.attrs);
+  };
+  sock.ws.on("CB:ack", listener);
+  try {
+    const sent = await sock.sendMessage(jid, payload, { messageId: id });
+    if (sent?.key?.id !== id) throw new Error("No se pudo verificar el identificador de la publicación.");
+    timer = clock.setTimeout(() => resolveAck(null), 10000);
+    const attrs = await ack;
+    if (!attrs) throw new Error("WhatsApp no confirmó la publicación; revisa el canal antes de reintentar.");
+    if (attrs.error) throw new Error(`WhatsApp rechazó la publicación: ${attrs.error}`);
+    return attrs.server_id || id;
+  } finally {
+    if (timer !== undefined) clock.clearTimeout(timer);
+    sock.ws.off("CB:ack", listener);
+  }
+}
+
+export async function publishChannelStatus(ctx, target, currentMessage, quotedMessage, quotedCtx, deps) {
+  const jid = await resolveChannel(ctx, target);
+  const mediaKeys = ["imageMessage", "videoMessage", "ptvMessage", "audioMessage", "documentMessage", "stickerMessage"];
+  const direct = mediaKeys.some(key => currentMessage?.[key]);
+  const message = direct ? currentMessage : quotedMessage;
+  const source = direct ? ctx.msg : quotedMessage ? {
+    key: {
+      remoteJid: quotedCtx?.remoteJid || ctx.from,
+      id: quotedCtx?.stanzaId,
+      participant: quotedCtx?.participant || undefined,
+      fromMe: deps.isSelf(quotedCtx?.participant),
+    },
+    message: quotedMessage,
+  } : undefined;
+  const payload = await buildChannelPayload(message, source, target.text, deps);
+  // A direct media caption contains the command itself. Never publish it.
+  if (direct && !target.text && "caption" in payload) delete payload.caption;
+  return sendChannelWithAck(ctx.sock, jid, payload, deps.newId(), deps.clock);
+}
