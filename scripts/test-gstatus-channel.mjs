@@ -46,6 +46,34 @@ async function tests(api) {
   const silent={...sock,sendMessage:async(_to,_c,o)=>({key:{id:o.messageId}})};
   await rejects(()=>sendChannelWithAck(silent,jid,{text:"x"},"ABC",{setTimeout:f=>{f();return 1;},clearTimeout:()=>{}}),"ACK timeout");
   ok(listeners.size===0,"cleanup on failure");
+
+  const calls=[], nodes=[];
+  const digest={toString:format=>format==="base64url"?"test-token":"test",equals:()=>true};
+  const rawDeps={...deps,hash:()=>digest,encode:value=>value,decodeBase64:value=>value,timeout:()=>undefined,
+    parseUrl:value=>({protocol:"https:",hostname:value.split("/")[2],href:value}),
+    concat:chunks=>new Uint8Array(chunks.flatMap(chunk=>[...chunk])),
+    fetch:async(url,options)=>{calls.push({url,options});return {ok:true,json:async()=>({url:"https://mmg.whatsapp.net/m1/test",direct_path:"/m1/test"})};}};
+  const rawSock={...sock,query:async()=>({content:[{tag:"media_conn",attrs:{auth:"secret"},content:[{tag:"host",attrs:{hostname:"evil.example"}},{tag:"host",attrs:{hostname:"mmg.whatsapp.net"}}]}]}),
+    sendNode:async node=>{nodes.push(node);for(const f of listeners)f({attrs:{id:node.attrs.id,server_id:"78"}});}};
+  for(const [kind,route,mediatype] of [["image","image","image"],["video","video","video"],["audio","audio","ptt"],["sticker","image","sticker"],["document","document","document"]]){
+    const payload={[kind]:new Uint8Array([1,2]),...(kind==="audio"?{ptt:true}:{}),...(kind==="image"?{caption:"test",width:24}:{})};
+    ok(await sendChannelWithAck(rawSock,jid,payload,"ABC",clock,rawDeps)==="78","raw "+kind+" ACK");
+    const call=calls.at(-1),node=nodes.at(-1);
+    ok(call.url.startsWith("https://mmg.whatsapp.net/newsletter/newsletter-"+route+"/")&&call.options.redirect==="error","correct CDN "+kind);
+    ok(node.attrs.type==="media"&&node.content[0].attrs.mediatype===mediatype&&node.content[0].content[kind+"Message"].directPath==="/m1/test"&&!node.content[0].content[kind+"Message"].mediaKey,"plaintext "+kind);
+  }
+  ok(nodes[0].content[0].content.imageMessage.width===24&&nodes[0].content[0].content.imageMessage.caption==="test","media metadata");
+  ok(listeners.size===0,"raw ACK cleanup");
+  const badCdn={...rawDeps,fetch:async()=>({ok:true,json:async()=>({direct_path:"/o1/bad",url:"https://mmg.whatsapp.net/o1/bad"})})};
+  await rejects(()=>sendChannelWithAck(rawSock,jid,{image:new Uint8Array([1])},"ABC",clock,badCdn),"reject normal chat CDN");
+  ok(nodes.length===5,"no send after bad upload");
+  const rawSource={key:{remoteJid:jid,id:"channel-media"}};
+  const dlDeps={...rawDeps,fetch:async()=>({ok:true,body:[new Uint8Array([1,2])]})};
+  ok((await api.downloadChannelMedia(rawSource,{url:"https://mmg.whatsapp.net/m1/test"},dlDeps)).length===2,"raw channel download");
+  await rejects(()=>api.downloadChannelMedia(rawSource,{url:"https://evil.example/m1/test"},dlDeps),"untrusted download URL");
+  const result=await publishChannelStatus({...ctx,sock:rawSock},target,{}, {imageMessage:{caption:"quoted",width:100}}, {stanzaId:"q"},rawDeps);
+  ok(result==="78"&&nodes.at(-1).content[0].content.imageMessage.width===100,"integrated channel media");
+
   return count;
 }
 test("gstatus channel routing, permissions, media and ACK", async () => { await tests(api); });

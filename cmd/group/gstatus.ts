@@ -1,11 +1,12 @@
-import type { proto, AnyMessageContent, WAMessage } from "baileys";
+import type { AnyMessageContent, WAMessage } from "baileys";
 import {
+  proto,
   areJidsSameUser,
   downloadMediaMessage,
   normalizeMessageContent,
 } from "baileys";
 import { setDefaultResultOrder } from "node:dns";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { parseChannelTarget, publishChannelStatus } from "../../core/channelStatus.mjs";
 import type { CommandContext } from "../../types/commands.d.ts";
 import { fytBold } from "../../core/socketText.ts";
@@ -300,6 +301,13 @@ export default {
             isSelf: (participant: string | null | undefined) =>
               isParticipantSelf(participant, sock),
             newId: () => "3EB0" + randomBytes(9).toString("hex").toUpperCase(),
+            hash: (buffer: Buffer) => createHash("sha256").update(buffer).digest(),
+            encode: (message: proto.IMessage) => proto.Message.encode(proto.Message.fromObject(message)).finish(),
+            fetch: globalThis.fetch,
+            timeout: (ms: number) => AbortSignal.timeout(ms),
+            parseUrl: (value: string) => new URL(value),
+            concat: (chunks: Uint8Array[]) => Buffer.concat(chunks),
+            decodeBase64: (value: string) => Buffer.from(value, "base64"),
           },
         );
         await ctx.react("✅").catch(() => undefined);
