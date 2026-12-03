@@ -5,6 +5,8 @@ import {
   normalizeMessageContent,
 } from "baileys";
 import { setDefaultResultOrder } from "node:dns";
+import { randomBytes } from "node:crypto";
+import { parseChannelTarget, publishChannelStatus } from "../../core/channelStatus.mjs";
 import type { CommandContext } from "../../types/commands.d.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { t } from "../../src/langs/index.ts";
@@ -247,22 +249,33 @@ async function downloadAudioForStatus(
 
 export default {
   name: ["swgc", "gstatus", "statusgrupo"],
-  description: t("cmd_publica_un_estado_exclusivo_pa_0b04ead6"),
+  description: "Publica estados de grupo o contenido en canales de WhatsApp.",
+  usage: "gstatus <texto> | gstatus --channel <enlace o ID> [texto]",
   category: "group",
   adminOnly: false,
-  groupOnly: true,
+  groupOnly: false,
   async run(ctx: CommandContext) {
     const { sock, from, msg, args } = ctx;
     const remoteJid = from;
-
-    await sock.sendMessage(remoteJid, {
-      react: { text: "⏳", key: msg.key },
-    });
 
     const joinSeparator = t("cmd_text_b858cb28") || " ";
     const inputContent = args.join(joinSeparator).trim();
 
     try {
+      const channel = parseChannelTarget(args.join(" "), remoteJid);
+      if (!channel && !remoteJid.endsWith("@g.us")) {
+        return await ctx.reply({
+          text: "Usa gstatus en un grupo o indica --channel <enlace o ID @newsletter> [texto].",
+        });
+      }
+      // Channel delivery must not depend on whether a reaction is supported.
+      if (channel) {
+        await ctx.react("⏳").catch(() => undefined);
+      } else {
+        await sock.sendMessage(remoteJid, {
+          react: { text: "⏳", key: msg.key },
+        });
+      }
       const currentMessage = normalizeMessageContent(msg.message);
       const directMediaType = GROUP_STATUS_MEDIA.find(
         (type) => currentMessage?.[type],
@@ -273,6 +286,27 @@ export default {
       const quotedMediaType = GROUP_STATUS_MEDIA.find(
         (type) => quotedMsg?.[type],
       );
+
+      if (channel) {
+        const postId = await publishChannelStatus(
+          ctx, channel, currentMessage, quotedMsg, quotedCtx,
+          {
+            download: (source: WAMessage) =>
+              downloadMediaMessage(source, "buffer", {}, {
+                logger: sock.logger,
+                reuploadRequest: (mediaMessage) => sock.updateMediaMessage(mediaMessage),
+              }),
+            convert: (buffer: Buffer) => CONVERT_AUDIO_TO_OGG(buffer),
+            isSelf: (participant: string | null | undefined) =>
+              isParticipantSelf(participant, sock),
+            newId: () => "3EB0" + randomBytes(9).toString("hex").toUpperCase(),
+          },
+        );
+        await ctx.react("✅").catch(() => undefined);
+        return await ctx.reply({
+          text: `╭〔 ✅ ${fytBold("PUBLICADO EN CANAL")} 〕⬣\n┃ • *ID:* \`${postId}\`\n╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
+        });
+      }
 
       const hasTargetContext = Boolean(quotedMsg || directMediaType);
       const {
@@ -441,9 +475,7 @@ export default {
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("[gstatus]", error);
-      await sock.sendMessage(remoteJid, {
-        react: { text: "❌", key: msg.key },
-      });
+      await ctx.react("❌").catch(() => undefined);
 
       return await ctx.reply({
         text: t("cmd_value0_value1_value2_value3_81a9f89e", {
