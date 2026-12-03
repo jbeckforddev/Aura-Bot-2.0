@@ -1,4 +1,6 @@
-// Channel publications are separate from WhatsApp group status messages.
+// Native 24-hour channel statuses; not ordinary newsletter posts.
+// Protocol references: kazehayadev01/raidenx-baileys lib/Utils/newsletter-status.js
+// and go.mau.fi/whatsmeow proto/waStatusAttributions (NEWSLETTER_STATUS = 9).
 export function parseChannelTarget(input, from) {
   const value = input.trim();
   const explicit = /^--channel(?:\s+|$)|^--canal(?:\s+|$)/i.test(value);
@@ -50,7 +52,8 @@ export async function resolveChannel(ctx, target) {
 }
 
 
-const CHANNEL_MEDIA_PATH = Object.freeze({image:"image",video:"video",audio:"audio",sticker:"image",document:"document"});
+const CHANNEL_MEDIA_PATH = Object.freeze({image:"image",video:"video",audio:"audio"});
+const NEWSLETTER_STATUS_ATTRIBUTION = 9;
 function whatsappHost(host) {
   return typeof host === "string" && /^(?:[a-z0-9-]+\.)+whatsapp\.net$/i.test(host);
 }
@@ -81,8 +84,7 @@ export async function uploadChannelMedia(sock, kind, buffer, deps) {
   let detail = "sin respuesta";
   for (const host of new Set(hosts)) {
     const url = "https://" + host + "/newsletter/newsletter-" + route + "/" + token +
-      "?auth=" + encodeURIComponent(auth) + "&token=" + token +
-      (kind==="image" || kind==="video" ? "&server_thumb_gen=1" : "");
+      "?auth=" + encodeURIComponent(auth) + "&token=" + token;
     try {
       const res = await deps.fetch(url,{
         method:"POST",headers:{"Content-Type":"application/octet-stream",Origin:"https://web.whatsapp.com"},
@@ -93,7 +95,9 @@ export async function uploadChannelMedia(sock, kind, buffer, deps) {
       const directPath = data?.direct_path;
       if (!validPath(directPath)) { detail="CDN sin ruta válida"; continue; }
       if (directPath.startsWith("/o1/")) { detail="CDN devolvió ruta de chat normal"; continue; }
-      const info = {url:channelMediaUrl(data.url,directPath,deps),directPath,fileSha256:sha,fileLength:buffer.length};
+      const handle = data.handle ?? data.media_id ?? data.mediaId ?? data.fbid;
+      if ((typeof handle !== "string" && typeof handle !== "number") || !String(handle).trim() || (typeof handle === "number" && !Number.isSafeInteger(handle))) { detail="CDN no devolvió un identificador multimedia válido (handle)"; continue; }
+      const info = {mediaHandle:String(handle),url:channelMediaUrl(data.url,directPath,deps),directPath,fileSha256:sha,fileLength:buffer.length};
       if (validPath(data.thumbnail_direct_path)) info.thumbnailDirectPath=data.thumbnail_direct_path;
       if (typeof data.thumbnail_sha256==="string") info.thumbnailSha256=deps.decodeBase64(data.thumbnail_sha256);
       return info;
@@ -118,25 +122,35 @@ export async function downloadChannelMedia(source, media, deps) {
   if(media.fileSha256?.length && !deps.hash(buffer).equals(deps.concat([media.fileSha256]))) throw new Error("El medio del canal no coincide con su hash.");
   return buffer;
 }
-export async function createChannelMediaNode(sock,jid,payload,id,deps) {
+function statusContext() {
+  return {statusAttributions:[{type:NEWSLETTER_STATUS_ATTRIBUTION}],featureEligibilities:{canBeReshared:true}};
+}
+
+// Native status stanzas use a CDN handle, not the URL or a normal post ID.
+// Never fall back to tag "message": a normal post is not a channel status.
+export async function createChannelStatusNode(sock,jid,payload,id,deps) {
+  if(!/^\d+@newsletter$/.test(jid) || !id) throw new Error("Destino o identificador de estado inválido.");
+  if(typeof deps?.encode!=="function") throw new Error("No se dispone del codificador de estados de canal.");
+  if(payload.document || payload.sticker) throw new Error("Los estados de canal no admiten documentos ni stickers. Usa una imagen o un video.");
   const kind=Object.keys(CHANNEL_MEDIA_PATH).find(key=>payload[key]);
-  if(!kind) return null;
-  const info=await uploadChannelMedia(sock,kind,payload[kind],deps);
-  const {caption,mimetype,fileName,ptt,seconds,width,height,jpegThumbnail,isAnimated,gifPlayback}=payload;
-  const media={...info,mimetype:mimetype||({image:"image/jpeg",video:"video/mp4",audio:"audio/ogg; codecs=opus",sticker:"image/webp",document:"application/octet-stream"})[kind]};
-  if(caption&&["image","video","document"].includes(kind)) media.caption=caption;
-  if(kind==="document") media.fileName=fileName||"archivo";
+  if(!kind) {
+    if(typeof payload.text!=="string" || !payload.text.trim()) throw new Error("El estado está vacío.");
+    return {tag:"status",attrs:{id,to:jid,type:"text"},content:[{tag:"plaintext",attrs:{},content:deps.encode({extendedTextMessage:{text:payload.text,contextInfo:statusContext()}})}]};
+  }
+  const {mediaHandle,...info}=await uploadChannelMedia(sock,kind,payload[kind],deps);
+  const {caption,mimetype,ptt,seconds,width,height,jpegThumbnail,gifPlayback}=payload;
+  const media={...info,mimetype:mimetype||({image:"image/jpeg",video:"video/mp4",audio:"audio/ogg; codecs=opus"})[kind],contextInfo:statusContext()};
+  if(caption&&kind!=="audio") media.caption=caption;
   if(["audio","video"].includes(kind)&&Number.isFinite(seconds)&&seconds>0) media.seconds=Math.ceil(seconds);
   if(kind==="audio") media.ptt=Boolean(ptt);
-  if(["image","video","sticker"].includes(kind)){
+  if(kind==="image"||kind==="video"){
     if(Number.isFinite(width)&&width>0) media.width=width;
     if(Number.isFinite(height)&&height>0) media.height=height;
-    if(jpegThumbnail?.length&&kind!=="sticker") media.jpegThumbnail=jpegThumbnail;
+    if(jpegThumbnail?.length) media.jpegThumbnail=jpegThumbnail;
   }
-  if(kind==="sticker") media.isAnimated=Boolean(isAnimated);
   if(kind==="video") media.gifPlayback=Boolean(gifPlayback);
-  const mediatype=kind==="audio"&&ptt?"ptt":kind==="video"&&gifPlayback?"gif":kind;
-  return {tag:"message",attrs:{id,to:jid,type:"media"},content:[{tag:"plaintext",attrs:{mediatype},content:deps.encode({[kind+"Message"]:media})}]};
+  const mediatype=kind==="video"&&gifPlayback?"gif":kind;
+  return {tag:"status",attrs:{id,to:jid,type:"media",media_id:mediaHandle},content:[{tag:"plaintext",attrs:{mediatype},content:deps.encode({[kind+"Message"]:media})}]};
 }
 
 export async function buildChannelPayload(message, source, caption, deps) {
@@ -150,6 +164,9 @@ export async function buildChannelPayload(message, source, caption, deps) {
     const quoted = String(message.conversation || message.extendedTextMessage?.text || "").trim();
     if (!text && !quoted) throw new Error("El mensaje citado no contiene texto ni un medio compatible.");
     return { text: text || quoted };
+  }
+  if (message.stickerMessage || (message.documentMessage && !/^(image|video|audio)\//.test(media.mimetype || ""))) {
+    throw new Error("Los estados de canal no admiten documentos ni stickers. Usa una imagen o un video.");
   }
   if (!source?.key?.id) throw new Error("No se pudo identificar el medio.");
   const buffer = deps.fetch ? await downloadChannelMedia(source, media, deps) : await deps.download(source);
@@ -177,34 +194,40 @@ export async function buildChannelPayload(message, source, caption, deps) {
   return { document: buffer, mimetype: mimetype || "application/octet-stream", fileName: media.fileName || "archivo", ...(finalCaption ? { caption: finalCaption } : {}) };
 }
 
-export async function sendChannelWithAck(sock, jid, payload, id, clock = { setTimeout, clearTimeout }, deps) {
-  const node = deps ? await createChannelMediaNode(sock, jid, payload, id, deps) : null;
-  if (node && typeof sock.sendNode !== "function") throw new Error("Baileys no permite enviar el medio al canal.");
-  if (!sock.ws || typeof sock.ws.on !== "function" || typeof sock.ws.off !== "function") {
-    throw new Error("La sesión no permite comprobar la confirmación del canal.");
+export async function sendChannelWithAck(sock,jid,payload,id,clock={setTimeout,clearTimeout},deps) {
+  if(typeof sock.sendNode!=="function" || !sock.ws || typeof sock.ws.on!=="function" || typeof sock.ws.off!=="function") {
+    throw new Error("Baileys no permite enviar y confirmar estados de canal.");
   }
+  const node=await createChannelStatusNode(sock,jid,payload,id,deps);
   let timer;
   let resolveAck;
-  const ack = new Promise(resolve => { resolveAck = resolve; });
-  const listener = node => {
-    if (node?.attrs?.id === id) resolveAck(node.attrs);
+  const ack=new Promise(resolve=>{resolveAck=resolve;});
+  const listener=frame=>{
+    if(frame?.tag!=="ack" || frame.attrs?.id!==id || frame.attrs.class!=="status") return;
+    if(frame.attrs.from && frame.attrs.from!==jid) return;
+    resolveAck(frame.attrs);
   };
-  sock.ws.on("CB:ack", listener);
+  let echoId;
+  const onStatus=frame=>{
+    if(frame?.tag==="status" && frame.attrs?.from===jid && frame.attrs.id===id && frame.attrs.server_id) echoId=frame.attrs.server_id;
+  };
+  sock.ws.on("CB:ack",listener);
+  sock.ws.on("CB:status",onStatus);
   try {
-    if (node) {
-      await sock.sendNode(node);
-    } else {
-      const sent = await sock.sendMessage(jid, payload, { messageId: id });
-      if (sent?.key?.id !== id) throw new Error("No se pudo verificar el identificador de la publicación.");
+    await sock.sendNode(node);
+    timer=clock.setTimeout(()=>resolveAck(null),20000);
+    const attrs=await ack;
+    if(!attrs) throw new Error("WhatsApp no confirmó el estado temporal (ACK status). No se reenvió como publicación normal.");
+    if(attrs.error) {
+      const detail=attrs.application_error?" / "+attrs.application_error:"";
+      const hint=["401","403","not-authorized","forbidden"].includes(String(attrs.error))?" Comprueba que el canal tenga habilitados los estados temporales.":"";
+      throw new Error("WhatsApp rechazó el estado temporal: "+attrs.error+detail+hint);
     }
-    timer = clock.setTimeout(() => resolveAck(null), 10000);
-    const attrs = await ack;
-    if (!attrs) throw new Error("WhatsApp no confirmó la publicación; revisa el canal antes de reintentar.");
-    if (attrs.error) throw new Error(`WhatsApp rechazó la publicación: ${attrs.error} (${node ? node.content[0].attrs.mediatype + ", CDN de canal" : "texto"})`);
-    return attrs.server_id || id;
+    return {serverId:attrs.server_id||echoId||null,messageId:id};
   } finally {
-    if (timer !== undefined) clock.clearTimeout(timer);
-    sock.ws.off("CB:ack", listener);
+    if(timer!==undefined) clock.clearTimeout(timer);
+    sock.ws.off("CB:ack",listener);
+    sock.ws.off("CB:status",onStatus);
   }
 }
 
@@ -225,5 +248,5 @@ export async function publishChannelStatus(ctx, target, currentMessage, quotedMe
   const payload = await buildChannelPayload(message, source, target.text, deps);
   // A direct media caption contains the command itself. Never publish it.
   if (direct && !target.text && "caption" in payload) delete payload.caption;
-  return sendChannelWithAck(ctx.sock, jid, payload, deps.newId(), deps.clock, deps.encode ? deps : undefined);
+  return sendChannelWithAck(ctx.sock, jid, payload, deps.newId(), deps.clock, deps);
 }

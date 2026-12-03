@@ -250,7 +250,7 @@ async function downloadAudioForStatus(
 
 export default {
   name: ["swgc", "gstatus", "statusgrupo"],
-  description: "Publica estados de grupo o contenido en canales de WhatsApp.",
+  description: "Publica estados temporales de grupo o canal de WhatsApp.",
   usage: "gstatus <texto> | gstatus --channel <enlace o ID> [texto]",
   category: "group",
   adminOnly: false,
@@ -289,7 +289,7 @@ export default {
       );
 
       if (channel) {
-        const postId = await publishChannelStatus(
+        const status = await publishChannelStatus(
           ctx, channel, currentMessage, quotedMsg, quotedCtx,
           {
             download: (source: WAMessage) =>
@@ -302,7 +302,9 @@ export default {
               isParticipantSelf(participant, sock),
             newId: () => "3EB0" + randomBytes(9).toString("hex").toUpperCase(),
             hash: (buffer: Buffer) => createHash("sha256").update(buffer).digest(),
-            encode: (message: proto.IMessage) => proto.Message.encode(proto.Message.fromObject(message)).finish(),
+            // Direct encoding preserves the newer numeric status attribution (9),
+            // which older Baileys fromObject enum converters may discard.
+            encode: (message: proto.IMessage) => proto.Message.encode(message).finish(),
             fetch: globalThis.fetch,
             timeout: (ms: number) => AbortSignal.timeout(ms),
             parseUrl: (value: string) => new URL(value),
@@ -312,7 +314,7 @@ export default {
         );
         await ctx.react("✅").catch(() => undefined);
         return await ctx.reply({
-          text: `╭〔 ✅ ${fytBold("PUBLICADO EN CANAL")} 〕⬣\n┃ • *ID:* \`${postId}\`\n╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
+          text: `╭〔 ✅ ${fytBold("ESTADO DE CANAL PUBLICADO")} 〕⬣\n┃ • *Duración:* 24 h\n┃ • *${status.serverId ? "ID de estado" : "ID de envío"}:* \`${status.serverId || status.messageId}\`\n╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
         });
       }
 
