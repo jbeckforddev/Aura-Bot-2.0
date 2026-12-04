@@ -20,6 +20,8 @@ jobs:
         run: node --experimental-strip-types --test scripts/test-owner-files.mjs scripts/test-owner-file-commands.mjs scripts/test-owner-file-design.mjs scripts/test-owner-code-message.mjs scripts/test-owner-quoted-message.mjs
       - name: Verificar inmunidad de owners y autorizaciones GBAN
         run: node --experimental-strip-types --test scripts/test-antiraid-owners.mjs
+      - name: Probar configuración y vista previa de despedida
+        run: node --experimental-strip-types --test scripts/test-group-goodbye.mjs
       - name: Instalar analizador aislado
         run: npm install --prefix "$RUNNER_TEMP/aura-ts-parser" --no-save --ignore-scripts --no-package-lock --no-audit --no-fund typescript@5.9.3
       - name: Revisar archivos sin iniciar Aura Bot

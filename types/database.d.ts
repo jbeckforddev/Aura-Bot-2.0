@@ -71,7 +71,7 @@ export interface DatabaseGroupData {
   selfConfigured?: boolean;
   warns?: Record<string, GroupWarnEntry[]>;
   welcomeMessage?: string;
-  goodbyeMessage?: string;
+  goodbyeMessage?: string | null;
   byeMessage?: string;
   welcome?: boolean | number;
   goodbye?: boolean | number;
@@ -105,7 +105,7 @@ export interface DatabaseGroup {
   privateMode?: boolean | number;
   adminMode?: boolean | number;
   welcomeMessage?: string;
-  goodbyeMessage?: string;
+  goodbyeMessage?: string | null;
   byeMessage?: string;
   welcome?: boolean | number;
   goodbye?: boolean | number;

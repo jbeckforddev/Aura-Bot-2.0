@@ -1,3 +1,4 @@
+import { buildGroupWelcome } from "../core/groupWelcome.ts";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
@@ -779,8 +780,13 @@ async function connectPremBotNow(
         )
         .filter((participant): participant is string => Boolean(participant));
       if (mentions.length === 0) return;
-      const setting = action === "add" ? group.welcomeMessage : group.goodbyeMessage;
-      const text = String(setting || (action === "add" ? "Bienvenido/a @user a @group" : "Adiós @user"))
+      if (action === "remove") {
+        const result = buildGroupWelcome({ action, group: { ...group, group_name: groupName }, metadata, participants: mentions });
+        if (result) await socket.sendMessage(id, result);
+        return;
+      }
+      const setting = group.welcomeMessage;
+      const text = String(setting || "Bienvenido/a @user a @group")
         .replaceAll("@group", groupName)
         .replaceAll("@user", mentions.map((jid) => `@${jid.split("@")[0]}`).join(", "));
       await socket.sendMessage(id, { text, mentions });
