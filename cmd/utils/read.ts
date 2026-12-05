@@ -1,4 +1,3 @@
-cat << 'EOF' > cmd/utils/read.ts
 import type { CommandContext } from "../../types/index.d.ts";
 import { downloadMediaMessage, type proto } from "baileys";
 import { fytBold } from "../../core/socketText.ts";
@@ -138,4 +137,3 @@ export default {
     }
   },
 };
-EOF
