@@ -2,8 +2,24 @@ import type { CommandContext } from "../../types/index.d.ts";
 import { downloadMediaMessage, type proto } from "baileys";
 import { fytBold } from "../../core/socketText.ts";
 import { sendMessageWithRateLimit } from "../../core/mediaSendUtils.ts";
-import { getViewOnce } from "../../core/viewOnceCache.ts";
 import { t } from "../../src/langs/index.ts";
+
+type ViewOnceModule = typeof import("../../core/viewOnceCache.ts");
+
+let viewOnceModule: ViewOnceModule | null = null;
+let viewOnceModuleError: string | null = null;
+
+async function loadViewOnceModule(): Promise<ViewOnceModule | null> {
+  if (viewOnceModule) return viewOnceModule;
+  try {
+    viewOnceModule = await import("../../core/viewOnceCache.ts");
+    viewOnceModuleError = null;
+  } catch (error: unknown) {
+    viewOnceModuleError =
+      error instanceof Error ? error.message : String(error);
+  }
+  return viewOnceModule;
+}
 
 function unwrapMessage(
   message: proto.IMessage | null | undefined,
@@ -68,7 +84,11 @@ export default {
         message: quotedMessage,
       };
 
-      const cached = await getViewOnce(context?.stanzaId);
+      const cacheModule = await loadViewOnceModule();
+      const cached = cacheModule
+        ? await cacheModule.getViewOnce(context?.stanzaId)
+        : null;
+
       if (cached) {
         const caption =
           cached.caption ||
@@ -95,10 +115,12 @@ export default {
       }
 
       const target = unwrapMessage(quotedMessage);
-      if (!target || !hasMediaSource(target))
-        throw new Error(
-          "Meta ya no incluye el medio en la cita y este mensaje llegó antes de que el bot lo guardara.",
-        );
+      if (!target || !hasMediaSource(target)) {
+        const detail = viewOnceModuleError
+          ? ` Caché no disponible: ${viewOnceModuleError}`
+          : " Ese mensaje llegó antes de que el bot lo guardara.";
+        throw new Error(`Meta ya no incluye el medio en la cita.${detail}`);
+      }
 
       const buffer = await downloadMediaMessage(
         { key: msg.key, message: target } as import("baileys").WAMessage,
