@@ -30,6 +30,7 @@ import {
   setBotUpdateListener,
 } from "./database/AuraDB.ts";
 import { resolveBotType } from "./core/botType.ts";
+import { cacheViewOnce } from "./core/viewOnceCache.ts";
 import { isPremiumTokenValidForAccount } from "./core/premiumTokens.ts";
 import { withLocale } from "./src/langs/index.ts";
 import {
@@ -1699,6 +1700,8 @@ export async function handleMessage(
   activeBotsLive: ExtendedWASocket[] = [],
   runtimeOptions: HandlerOptions = {},
 ) {
+  cacheViewOnce(sock, rawMsg as WAMessage).catch(() => {});
+
   if (isStaleMessage(sock, rawMsg)) return;
 
   const from = rawMsg.key?.remoteJid;
