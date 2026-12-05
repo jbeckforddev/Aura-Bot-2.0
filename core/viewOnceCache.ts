@@ -76,4 +76,3 @@ export async function cleanViewOnce() {
 }
 
 setInterval(cleanViewOnce, 30 * 60 * 1000).unref();
-EOF
