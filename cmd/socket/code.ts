@@ -31,10 +31,12 @@ export default {
     }
 
     const paringCodeText = t("socketCodeInstructions");
+    const preparingCodeText = t("socketCodePreparing");
+    const pairingMsg = paringCodeText + preparingCodeText
     const tagUser = sender.includes("@") ? sender.split("@")[0] : sender;
 
     await reply({
-      text: t("socketCodePreparing", { tagUser }),
+      text: pairingMsg, { tagUser },
       mentions: [sender],
     });
     await requestSubBotLink({
@@ -42,11 +44,9 @@ export default {
       method: "code",
       phoneNumber,
       onPairingCode: async (code) => {
-        const messageText =
-          paringCodeText +
-          `\n${t("socketCodeYourCode", { code })}`;
-
-        await copy(messageText, code, t("socketCodeCopy"));
+        await reply(
+          {text: code}
+        );
       },
       onConnected: () =>
         void reply({
