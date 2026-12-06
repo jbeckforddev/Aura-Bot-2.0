@@ -2,19 +2,24 @@ import {
   downloadContentFromMessage,
   downloadMediaMessage,
   extractMessageContent,
+  prepareWAMessageMedia,
   proto,
 } from "baileys";
 import { LRUCache } from "lru-cache";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { WAMessage } from "baileys";
 import type { CommandContext, ExtendedWASocket } from "../../types/index.d.ts";
+import type { StickerWithAudio } from "../../types/media.d.ts";
 import { fytBold } from "../../core/socketText.ts";
+import { CONVERT_AUDIO_TO_OGG } from "../../utils/converter.ts";
 import { getActiveSubBots } from "../../connection/subbotManager.ts";
 import { getActivePremBots } from "../../connection/premBotManager.ts";
 
 const COMMAND_NAMES = ["automsg"];
 const STORAGE_PATH = join(process.cwd(), "data", "automsg.json");
+const DURACION_MAXIMA_AUDIO_STK = 25;
 
 type ScopeMode = "private" | "global";
 type AutoReplyKind = "text" | "sticker" | "image" | "video" | "audio";
@@ -26,6 +31,9 @@ interface StoredMediaPayload {
   isAnimated?: boolean;
   ptt?: boolean;
   caption?: string;
+  audioBase64?: string;
+  audioMimetype?: string;
+  audioSeconds?: number;
 }
 
 interface AutoMsgRule {
@@ -48,11 +56,18 @@ interface AutoMsgDatabase {
   globalRules: Record<string, AutoMsgRule>;
 }
 
+interface ExtractedMediaBundle {
+  kind: Exclude<AutoReplyKind, "text">;
+  mediaObj: Record<string, any>;
+  audioObj?: Record<string, any>;
+}
+
 interface CachedQuotedMedia {
   key: proto.IMessageKey;
   message: proto.IMessage;
   kind: Exclude<AutoReplyKind, "text">;
   mediaObj: Record<string, any>;
+  audioObj?: Record<string, any>;
 }
 
 const gAutoMsg = globalThis as unknown as {
@@ -79,6 +94,257 @@ const processedAutoMsgIds = (gAutoMsg.__auraAutoMsgProcessedIds ??=
 
 const hookedAutoMsgSockets = (gAutoMsg.__auraAutoMsgHooked ??=
   new WeakSet<object>());
+
+function readVarint(buf: Uint8Array, pos: number, end: number): [number, number] {
+  let val = 0;
+  let shift = 0;
+  let p = pos;
+  while (p < end) {
+    const b = buf[p++];
+    val += (b & 0x7f) * 2 ** shift;
+    if ((b & 0x80) === 0) return [val, p];
+    shift += 7;
+    if (shift >= 70) break;
+  }
+  return [val, p];
+}
+
+function scanLengthDelimitedFields(
+  buf: Uint8Array,
+  start: number,
+  end: number,
+): Map<number, Buffer> {
+  const found = new Map<number, Buffer>();
+  let p = start;
+  while (p < end) {
+    const prev = p;
+    const [tag, nextPos] = readVarint(buf, p, end);
+    if (nextPos <= prev) break;
+    p = nextPos;
+    const fieldNumber = Math.floor(tag / 8);
+    const wireType = tag & 7;
+
+    if (wireType === 0) {
+      const [, afterVarint] = readVarint(buf, p, end);
+      if (afterVarint <= p) break;
+      p = afterVarint;
+    } else if (wireType === 1) {
+      p += 8;
+    } else if (wireType === 2) {
+      const [len, dataStart] = readVarint(buf, p, end);
+      if (dataStart < p || len < 0 || dataStart + len > end) break;
+      found.set(
+        fieldNumber,
+        Buffer.from(buf.buffer, buf.byteOffset + dataStart, len),
+      );
+      p = dataStart + len;
+    } else if (wireType === 5) {
+      p += 4;
+    } else {
+      break;
+    }
+  }
+  return found;
+}
+
+function snapshotReaderBounds(
+  reader: any,
+  length?: number,
+): { buf: Uint8Array; start: number; end: number } | null {
+  if (reader instanceof Uint8Array) {
+    const end =
+      length !== undefined ? Math.min(reader.length, length) : reader.length;
+    return { buf: reader, start: 0, end };
+  }
+  if (
+    reader &&
+    reader.buf instanceof Uint8Array &&
+    typeof reader.pos === "number"
+  ) {
+    const start = reader.pos;
+    const end =
+      length !== undefined
+        ? Math.min(reader.len ?? reader.buf.length, start + length)
+        : (reader.len ?? reader.buf.length);
+    return { buf: reader.buf, start, end };
+  }
+  return null;
+}
+
+function modificarProtoAudioSticker(p: typeof proto) {
+  const M: typeof proto.Message & {
+    __audioStickerPatchedV3?: boolean;
+    __audioStickerDecodePatchedV2?: boolean;
+  } = p.Message;
+  if (!M) return;
+
+  if (!M.__audioStickerPatchedV3) {
+    if (M.StickerMessage) {
+      const codificarStickerAnterior = M.StickerMessage.encode;
+
+      M.StickerMessage.encode = function (mensaje, writer) {
+        const sticker: StickerWithAudio = mensaje;
+        const audio = sticker.audioMessage;
+
+        if (
+          audio &&
+          Object.prototype.hasOwnProperty.call(mensaje, "audioMessage")
+        ) {
+          delete sticker.audioMessage;
+        }
+
+        const w = codificarStickerAnterior.call(this, mensaje, writer);
+
+        if (audio && M.AudioMessage) {
+          sticker.audioMessage = audio;
+          M.AudioMessage.encode(audio, w.uint32(210).fork()).ldelim();
+        }
+
+        return w;
+      };
+
+      if (typeof M.StickerMessage.fromObject === "function") {
+        const convertirStickerAnterior = M.StickerMessage.fromObject;
+
+        M.StickerMessage.fromObject = function (objeto) {
+          const mensaje: StickerWithAudio & proto.Message.StickerMessage =
+            convertirStickerAnterior.call(this, objeto);
+
+          if (objeto?.audioMessage) {
+            mensaje.audioMessage = M.AudioMessage?.fromObject
+              ? M.AudioMessage.fromObject(objeto.audioMessage)
+              : objeto.audioMessage;
+          }
+
+          return mensaje;
+        };
+      }
+    }
+
+    const codificarMensajeAnterior = M.encode;
+
+    M.encode = function (mensaje, writer) {
+      const audioSticker = mensaje?.audioStickerMessage;
+
+      if (audioSticker) {
+        if (Object.prototype.hasOwnProperty.call(mensaje, "stickerMessage")) {
+          delete mensaje.stickerMessage;
+        }
+        if (
+          Object.prototype.hasOwnProperty.call(mensaje, "audioStickerMessage")
+        ) {
+          delete mensaje.audioStickerMessage;
+        }
+      }
+
+      const w = codificarMensajeAnterior.call(this, mensaje, writer);
+
+      if (audioSticker && M.FutureProofMessage) {
+        mensaje.audioStickerMessage = audioSticker;
+        M.FutureProofMessage.encode(
+          audioSticker,
+          w.uint32(1074).fork(),
+        ).ldelim();
+      }
+
+      return w;
+    };
+
+    if (typeof M.fromObject === "function") {
+      const convertirMensajeAnterior = M.fromObject;
+
+      M.fromObject = function (objeto) {
+        const mensaje = convertirMensajeAnterior.call(this, objeto);
+
+        if (objeto?.audioStickerMessage) {
+          const interno =
+            objeto.audioStickerMessage.message || objeto.audioStickerMessage;
+
+          if (
+            interno?.stickerMessage &&
+            objeto.audioStickerMessage.message?.stickerMessage?.audioMessage
+          ) {
+            interno.stickerMessage.audioMessage =
+              objeto.audioStickerMessage.message.stickerMessage.audioMessage;
+          }
+
+          mensaje.audioStickerMessage = { message: interno };
+          delete mensaje.stickerMessage;
+
+          if (interno) {
+            Object.setPrototypeOf(mensaje, interno);
+          }
+        }
+
+        return mensaje;
+      };
+    }
+
+    M.__audioStickerPatchedV3 = true;
+  }
+
+  if (!M.__audioStickerDecodePatchedV2) {
+    if (M.StickerMessage && typeof M.StickerMessage.decode === "function") {
+      const decodificarStickerAnterior = M.StickerMessage.decode;
+
+      M.StickerMessage.decode = function (reader: any, length?: number) {
+        const snap = snapshotReaderBounds(reader, length);
+        const decoded: StickerWithAudio & proto.Message.StickerMessage =
+          decodificarStickerAnterior.call(this, reader, length);
+
+        if (!decoded.audioMessage && snap && M.AudioMessage?.decode) {
+          try {
+            const fields = scanLengthDelimitedFields(
+              snap.buf,
+              snap.start,
+              snap.end,
+            );
+            const audioBytes = fields.get(26);
+            if (audioBytes && audioBytes.length > 0) {
+              decoded.audioMessage = M.AudioMessage.decode(audioBytes);
+            }
+          } catch {}
+        }
+
+        return decoded;
+      };
+    }
+
+    if (typeof M.decode === "function") {
+      const decodificarMensajeAnterior = M.decode;
+
+      M.decode = function (reader: any, length?: number) {
+        const snap = snapshotReaderBounds(reader, length);
+        const decoded: any = decodificarMensajeAnterior.call(
+          this,
+          reader,
+          length,
+        );
+
+        if (!decoded.audioStickerMessage && snap && M.FutureProofMessage?.decode) {
+          try {
+            const fields = scanLengthDelimitedFields(
+              snap.buf,
+              snap.start,
+              snap.end,
+            );
+            const audioStickerBytes = fields.get(134);
+            if (audioStickerBytes && audioStickerBytes.length > 0) {
+              decoded.audioStickerMessage =
+                M.FutureProofMessage.decode(audioStickerBytes);
+            }
+          } catch {}
+        }
+
+        return decoded;
+      };
+    }
+
+    M.__audioStickerDecodePatchedV2 = true;
+  }
+}
+
+modificarProtoAudioSticker(proto);
 
 function loadDatabase(): AutoMsgDatabase {
   try {
@@ -149,6 +415,7 @@ function unwrapMessage(raw: proto.IMessage | null | undefined): proto.IMessage {
     if (
       extracted &&
       (extracted.stickerMessage ||
+        (extracted as any).audioStickerMessage ||
         extracted.imageMessage ||
         extracted.videoMessage ||
         extracted.audioMessage ||
@@ -188,17 +455,30 @@ function extractIncomingText(raw: proto.IMessage | null | undefined): string {
   ).trim();
 }
 
-function extractMediaFromMsg(raw: proto.IMessage | null | undefined): {
-  kind: Exclude<AutoReplyKind, "text">;
-  mediaObj: Record<string, any>;
-} | null {
+function extractMediaFromMsg(
+  raw: proto.IMessage | null | undefined,
+): ExtractedMediaBundle | null {
   const u = unwrapMessage(raw);
+  const rawAudioSticker =
+    (u as any).audioStickerMessage ||
+    (raw as any)?.audioStickerMessage ||
+    (raw as any)?.deviceSentMessage?.message?.audioStickerMessage;
+  const audioStickerInner = rawAudioSticker
+    ? unwrapMessage(rawAudioSticker.message || rawAudioSticker)
+    : undefined;
+
   const sticker =
+    (audioStickerInner?.stickerMessage as Record<string, any> | undefined) ||
     (u.stickerMessage as Record<string, any> | undefined) ||
-    ((u as any).audioStickerMessage?.message?.stickerMessage as
-      | Record<string, any>
-      | undefined);
-  if (sticker) return { kind: "sticker", mediaObj: sticker };
+    ((raw as any)?.stickerMessage as Record<string, any> | undefined);
+
+  if (sticker) {
+    const audioObj =
+      (sticker.audioMessage as Record<string, any> | undefined) ||
+      (audioStickerInner?.audioMessage as Record<string, any> | undefined) ||
+      undefined;
+    return { kind: "sticker", mediaObj: sticker, audioObj };
+  }
 
   const image = u.imageMessage as Record<string, any> | undefined;
   if (image) return { kind: "image", mediaObj: image };
@@ -206,11 +486,7 @@ function extractMediaFromMsg(raw: proto.IMessage | null | undefined): {
   const video = u.videoMessage as Record<string, any> | undefined;
   if (video) return { kind: "video", mediaObj: video };
 
-  const audio =
-    (u.audioMessage as Record<string, any> | undefined) ||
-    ((u as any).audioStickerMessage?.message?.stickerMessage?.audioMessage as
-      | Record<string, any>
-      | undefined);
+  const audio = u.audioMessage as Record<string, any> | undefined;
   if (audio) return { kind: "audio", mediaObj: audio };
 
   return null;
@@ -221,11 +497,16 @@ function cacheUpsertMessage(m: WAMessage) {
   if (!id || !m?.message) return;
   const media = extractMediaFromMsg(m.message);
   if (!media) return;
+
+  const prev = quotedMediaCache.get(id);
+  if (prev?.audioObj && !media.audioObj) return;
+
   quotedMediaCache.set(id, {
     key: m.key,
     message: m.message,
     kind: media.kind,
     mediaObj: media.mediaObj,
+    audioObj: media.audioObj || prev?.audioObj,
   });
 }
 
@@ -335,6 +616,130 @@ async function downloadQuotedMediaBuffer(
   }
 
   return Buffer.from(buf);
+}
+
+function isValidOgg(buf: Buffer | null | undefined): buf is Buffer {
+  return Boolean(
+    buf &&
+      buf.length >= 64 &&
+      buf[0] === 0x4f &&
+      buf[1] === 0x67 &&
+      buf[2] === 0x67 &&
+      buf[3] === 0x53,
+  );
+}
+
+function generarFormaDeOnda(bufferBase: Buffer, longitud = 64): Buffer {
+  const forma = Buffer.allocUnsafe(longitud);
+  const len = bufferBase?.length || 0;
+  for (let i = 0; i < longitud; i++) {
+    const byte = len ? bufferBase[(i * 19 + 7) % len] : i * 11;
+    forma[i] = 18 + (byte % 76);
+  }
+  return forma;
+}
+
+async function sendStickerWithAudioReply(
+  sock: ExtendedWASocket,
+  chatJid: string,
+  quotedMsg: WAMessage,
+  stickerBuf: Buffer,
+  isAnimated: boolean,
+  oggBuf: Buffer,
+  audioSeconds: number,
+  caption?: string,
+) {
+  modificarProtoAudioSticker(proto);
+
+  const [stickerPrep, audioPrep] = await Promise.all([
+    prepareWAMessageMedia(
+      {
+        sticker: stickerBuf,
+        isAnimated,
+      },
+      { upload: sock.waUploadToServer },
+    ),
+    prepareWAMessageMedia(
+      {
+        audio: oggBuf,
+        mimetype: "audio/ogg; codecs=opus",
+        ptt: true,
+      },
+      { upload: sock.waUploadToServer },
+    ),
+  ]);
+
+  const stickerMsg = stickerPrep.stickerMessage as StickerWithAudio | undefined;
+  const audioMsg = audioPrep.audioMessage;
+
+  if (stickerMsg && audioMsg) {
+    audioMsg.seconds = Math.max(
+      1,
+      Math.min(
+        DURACION_MAXIMA_AUDIO_STK,
+        Math.round(audioSeconds > 0 ? audioSeconds : 5),
+      ),
+    );
+    audioMsg.ptt = true;
+    audioMsg.mimetype = "audio/ogg; codecs=opus";
+    if (!audioMsg.waveform?.length) {
+      audioMsg.waveform = generarFormaDeOnda(oggBuf);
+    }
+
+    stickerMsg.isAnimated = isAnimated;
+    stickerMsg.audioMessage = audioMsg;
+
+    const wrappedPayload = {
+      __proto__: stickerPrep,
+      audioStickerMessage: {
+        message: stickerPrep,
+      },
+      messageContextInfo: {
+        messageSecret: randomBytes(32),
+      },
+    };
+
+    try {
+      await sock.sendMessage(
+        chatJid,
+        wrappedPayload as any,
+        { quoted: quotedMsg },
+      );
+      if (caption) {
+        await sock.sendMessage(chatJid, { text: caption }, { quoted: quotedMsg });
+      }
+      return;
+    } catch {}
+  }
+
+  await sock.sendMessage(
+    chatJid,
+    {
+      sticker: stickerBuf,
+      isAnimated,
+    } as any,
+    { quoted: quotedMsg },
+  );
+  await sock.sendMessage(
+    chatJid,
+    {
+      audio: oggBuf,
+      mimetype: "audio/ogg; codecs=opus",
+      ptt: true,
+      seconds: Math.max(
+        1,
+        Math.min(
+          DURACION_MAXIMA_AUDIO_STK,
+          Math.round(audioSeconds > 0 ? audioSeconds : 5),
+        ),
+      ),
+      waveform: generarFormaDeOnda(oggBuf),
+    } as any,
+    { quoted: quotedMsg },
+  );
+  if (caption) {
+    await sock.sendMessage(chatJid, { text: caption }, { quoted: quotedMsg });
+  }
 }
 
 function normalizeTrigger(input: string): string {
@@ -495,11 +900,27 @@ export async function handleAutoMsg(
     const caption = rule.textReply || rule.media.caption || undefined;
 
     if (rule.media.kind === "sticker") {
+      const isAnimated = Boolean(rule.media.isAnimated);
+      if (rule.media.audioBase64) {
+        const audioBuf = Buffer.from(rule.media.audioBase64, "base64");
+        await sendStickerWithAudioReply(
+          sock,
+          chatJid,
+          m,
+          buf,
+          isAnimated,
+          audioBuf,
+          Number(rule.media.audioSeconds || 5),
+          caption,
+        );
+        return true;
+      }
+
       await sock.sendMessage(
         chatJid,
         {
           sticker: buf,
-          isAnimated: Boolean(rule.media.isAnimated),
+          isAnimated,
         } as any,
         { quoted: m },
       );
@@ -559,7 +980,7 @@ export default {
   aliases: COMMAND_NAMES,
   category: "group",
   description:
-    "Configura respuestas automáticas de texto, sticker o media por grupo, en modo global o privado.",
+    "Configura respuestas automáticas de texto, sticker (normal o con audio) o media por grupo, en modo global o privado.",
   cooldown: 0,
 
   async run(ctx: CommandContext) {
@@ -606,7 +1027,6 @@ export default {
         nextMode === "global"
           ? `╭〔 🌐 ${fytBold("AUTOMSG EN MODO GLOBAL")} 〕⬣\n` +
               `┃ Este chat ahora usa sus reglas locales *y* comparte/hereda las reglas \`global\` con los demás chats.\n` +
-              `┃ • *Tip:* usa \`${prefix}automsg <palabra> --respond <texto>\` para guardar.\n` +
               `╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`
           : `╭〔 🔒 ${fytBold("AUTOMSG EN MODO PRIVADO")} 〕⬣\n` +
               `┃ Este chat ahora responde *únicamente* con las reglas definidas dentro de este mismo grupo/chat.\n` +
@@ -620,15 +1040,16 @@ export default {
       const localList = Object.values(groupCfg.rules);
       const globalList = Object.values(db.globalRules);
 
+      const formatTag = (r: AutoMsgRule) =>
+        r.media?.audioBase64
+          ? `\`${r.trigger}\` [sticker+audio]`
+          : `\`${r.trigger}\` [${r.replyKind}]`;
+
       const lines: string[] = [
         `╭〔 🤖 ${fytBold("REGLAS AUTOMSG")} 〕⬣`,
         `┃ • *Modo del chat:* \`${groupCfg.mode}\``,
         `┃ • *Locales (${localList.length}):* ${
-          localList.length
-            ? localList
-                .map((r) => `\`${r.trigger}\` [${r.replyKind}]`)
-                .join(", ")
-            : "ninguna"
+          localList.length ? localList.map(formatTag).join(", ") : "ninguna"
         }`,
       ];
 
@@ -636,9 +1057,7 @@ export default {
         lines.push(
           `┃ • *Globales (${globalList.length}):* ${
             globalList.length
-              ? globalList
-                  .map((r) => `\`${r.trigger}\` [${r.replyKind}]`)
-                  .join(", ")
+              ? globalList.map(formatTag).join(", ")
               : "ninguna"
           }`,
         );
@@ -669,7 +1088,7 @@ export default {
 
       if (!rawTarget) {
         return reply(
-          `⚠️ Indica la palabra o frase a borrar. Ej: \`${prefix}automsg pene --deleted\``,
+          `⚠️ Pon qué palabra quieres borrar.\nEjemplo: \`${prefix}automsg pene --deleted\``,
         );
       }
 
@@ -691,20 +1110,35 @@ export default {
       }
 
       void react("🗑️").catch(() => undefined);
-      return reply(`🗑️ Regla eliminada para \`${rawTarget}\`.`);
+      return reply(`🗑️ Listo, borré la regla de \`${rawTarget}\`.`);
     }
 
     if (!rawArgsText) {
       return reply(
-        `╭〔 🤖 ${fytBold("COMANDO AUTOMSG")} 〕⬣\n` +
-          `┃ Crea respuestas automáticas cuando alguien escriba una palabra o frase (mayús/minús/alternado y en media frase).\n` +
+        `╭〔 🧠 ${fytBold("GUÍA FÁCIL DE .AUTOMSG")} 〕⬣\n` +
+          `┃ Sirve para que el bot responda solo cuando alguien escriba una palabra o frase.\n` +
+          `┃ Funciona con *MAYÚSCULAS*, *minúsculas*, *AlTeRnAdO* y *en medio de una frase*.\n` +
           `┃\n` +
-          `┃ • *Texto directo:* \`${prefix}automsg hola --respond uy bro\`\n` +
-          `┃ • *Respondiendo a un mensaje:* \`${prefix}automsg gran año bro\` *(citando "2026")*\n` +
-          `┃ • *Con sticker o imagen:* responde al sticker/imagen con \`${prefix}automsg xd --sticker\`\n` +
-          `┃ • *Eliminar regla:* \`${prefix}automsg pene --deleted\`\n` +
-          `┃ • *Compartir en todos los chats:* \`${prefix}automsg global\`\n` +
-          `┃ • *Solo en este chat:* \`${prefix}automsg private\`\n` +
+          `┃ *1️⃣ Texto directo:*\n` +
+          `┃ \`${prefix}automsg hola --respond uy bro\`\n` +
+          `┃ *(Si alguien dice "hola", responde "uy bro")*\n` +
+          `┃\n` +
+          `┃ *2️⃣ Respondiendo a un mensaje:*\n` +
+          `┃ *(Alguien manda "2026", tú le respondes)*\n` +
+          `┃ \`${prefix}automsg gran año bro\`\n` +
+          `┃\n` +
+          `┃ *3️⃣ Sticker (normal o con audio), foto o video:*\n` +
+          `┃ *(Respondes al sticker/foto/video y pones)*\n` +
+          `┃ \`${prefix}automsg xd --sticker\`\n` +
+          `┃ *(También sirve \`--image\`, \`--video\`, \`--audio\`)*\n` +
+          `┃\n` +
+          `┃ *4️⃣ Borrar una regla:*\n` +
+          `┃ \`${prefix}automsg pene --deleted\`\n` +
+          `┃\n` +
+          `┃ *5️⃣ Compartir o aislar por grupo:*\n` +
+          `┃ \`${prefix}automsg global\` *(se comparte con otros chats)*\n` +
+          `┃ \`${prefix}automsg private\` *(solo vale en este grupo)*\n` +
+          `┃ \`${prefix}automsg list\` *(ver reglas guardadas)*\n` +
           `╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
       );
     }
@@ -723,24 +1157,33 @@ export default {
       ? quotedMediaCache.get(quotedStanzaId)
       : undefined;
 
-    const detectedMedia =
-      cachedMedia ||
-      (quotedRaw
-        ? (() => {
-            const m = extractMediaFromMsg(quotedRaw);
-            if (!m) return null;
-            return {
-              key: {
-                remoteJid: quotedCtx?.remoteJid || from,
-                id: quotedStanzaId || msg.key.id || "0",
-                participant: quotedCtx?.participant || undefined,
-              },
-              message: quotedRaw,
-              kind: m.kind,
-              mediaObj: m.mediaObj,
-            };
-          })()
-        : null);
+    const detectedMedia: CachedQuotedMedia | null = (() => {
+      const fromQuote = quotedRaw ? extractMediaFromMsg(quotedRaw) : null;
+      const fallbackKey: proto.IMessageKey = {
+        remoteJid: quotedCtx?.remoteJid || from,
+        id: quotedStanzaId || msg.key.id || "0",
+        participant: quotedCtx?.participant || undefined,
+      };
+
+      if (cachedMedia) {
+        return {
+          ...cachedMedia,
+          audioObj: cachedMedia.audioObj || fromQuote?.audioObj,
+        };
+      }
+
+      if (fromQuote && quotedRaw) {
+        return {
+          key: fallbackKey,
+          message: quotedRaw,
+          kind: fromQuote.kind,
+          mediaObj: fromQuote.mediaObj,
+          audioObj: fromQuote.audioObj,
+        };
+      }
+
+      return null;
+    })();
 
     const quotedText = quotedRaw ? extractIncomingText(quotedRaw) : "";
 
@@ -764,8 +1207,38 @@ export default {
         if (!trigger) {
           void react("❌").catch(() => undefined);
           return reply(
-            `⚠️ Escribe la palabra o frase disparadora. Ej: responde al sticker con \`${prefix}automsg xd --sticker\`.`,
+            `⚠️ Pon la palabra que activará el sticker/foto.\nEjemplo: \`${prefix}automsg xd --sticker\``,
           );
+        }
+
+        let audioBase64: string | undefined;
+        let audioMimetype: string | undefined;
+        let audioSeconds: number | undefined;
+
+        if (detectedMedia.kind === "sticker" && detectedMedia.audioObj) {
+          try {
+            const rawAudio = await downloadQuotedMediaBuffer(
+              sock,
+              detectedMedia.audioObj,
+              "audio",
+              detectedMedia.key,
+            );
+            const secs = Number(detectedMedia.audioObj.seconds || 0);
+            const oggBuf = isValidOgg(rawAudio)
+              ? rawAudio
+              : await CONVERT_AUDIO_TO_OGG(
+                  rawAudio,
+                  secs > 0
+                    ? Math.min(DURACION_MAXIMA_AUDIO_STK, secs)
+                    : DURACION_MAXIMA_AUDIO_STK,
+                );
+            audioBase64 = oggBuf.toString("base64");
+            audioMimetype = "audio/ogg; codecs=opus";
+            audioSeconds =
+              secs > 0
+                ? Math.min(DURACION_MAXIMA_AUDIO_STK, secs)
+                : 5;
+          } catch {}
         }
 
         rule = {
@@ -788,6 +1261,9 @@ export default {
             isAnimated: Boolean(detectedMedia.mediaObj.isAnimated),
             ptt: Boolean(detectedMedia.mediaObj.ptt),
             caption: parsed.respondText || undefined,
+            audioBase64,
+            audioMimetype,
+            audioSeconds,
           },
           createdBy: sender,
           updatedAt: Date.now(),
@@ -796,7 +1272,7 @@ export default {
         if (!parsed.trigger) {
           void react("❌").catch(() => undefined);
           return reply(
-            `⚠️ Falta la palabra o frase antes de \`--respond\`.`,
+            `⚠️ Falta la palabra antes de \`--respond\`.\nEjemplo: \`${prefix}automsg hola --respond uy bro\``,
           );
         }
 
@@ -814,7 +1290,7 @@ export default {
         if (!trigger || !replyText) {
           void react("❌").catch(() => undefined);
           return reply(
-            `⚠️ Responde al mensaje que activará la respuesta y escribe lo que dirá el bot. Ej: \`${prefix}automsg gran año bro\`.`,
+            `⚠️ Responde al mensaje que activará la respuesta y escribe lo que dirá el bot.\nEjemplo: \`${prefix}automsg gran año bro\``,
           );
         }
 
@@ -829,7 +1305,7 @@ export default {
       } else {
         void react("❌").catch(() => undefined);
         return reply(
-          `⚠️ No encontré texto de respuesta ni media citada. Usa \`${prefix}automsg hola --respond uy bro\` o responde a un mensaje/sticker/imagen.`,
+          `⚠️ No pusiste qué responder ni citaste un sticker/imagen/mensaje.\nEscribe \`${prefix}automsg\` solo para ver la guía fácil.`,
         );
       }
 
@@ -841,10 +1317,15 @@ export default {
       await saveDatabase(db);
       void react("✅").catch(() => undefined);
 
+      const tipoLabel =
+        rule.replyKind === "sticker" && rule.media?.audioBase64
+          ? "sticker con audio"
+          : rule.replyKind;
+
       return reply(
         `╭〔 ✅ ${fytBold("AUTOMSG GUARDADO")} 〕⬣\n` +
           `┃ • *Activa con:* \`${rule.trigger}\` *(mayús/minús/alternado/en frase)*\n` +
-          `┃ • *Tipo de respuesta:* \`${rule.replyKind}\`\n` +
+          `┃ • *Tipo de respuesta:* \`${tipoLabel}\`\n` +
           `┃ • *Alcance:* \`${scopeToUse}\`\n` +
           `╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
       );
