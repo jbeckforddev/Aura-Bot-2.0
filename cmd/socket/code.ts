@@ -31,13 +31,13 @@ export default {
     }
 
     const tagUser = sender.split("@")[0].split(":")[0];
-    const pairingCodeText = t("socketCodeInstructions", { tagUser });
-    const preparingCodeText = t("socketCodePreparing");
+    const pairingCodeText = t("socketCodeInstructions");
+    const preparingCodeText = t("socketCodePreparing", { tagUser });
     const pairingMsg = `${preparingCodeText}\n\n${pairingCodeText}`;
 
     await reply({
       text: pairingMsg,
-      mentions: [tagUser],
+      mentions: [sender],
     });
     await requestSubBotLink({
       requester: sender,
