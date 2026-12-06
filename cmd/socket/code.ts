@@ -10,7 +10,7 @@ export default {
   cooldown: 60000,
   ownerOnly: false,
 
-  async run({ args, sender, reply, copy, usedPrefix }: CommandContext) {
+  async run({ args, sender, reply, usedPrefix }: CommandContext) {
     const requiresManualPhone = sender.endsWith("@lid");
     const senderPhone = sender.split("@")[0].split(":")[0].replace(/\D/g, "");
     const phoneNumber = String(
@@ -30,13 +30,13 @@ export default {
       return;
     }
 
-    const paringCodeText = t("socketCodeInstructions");
+    const tagUser = sender.split("@")[0].split(":")[0];
+    const pairingCodeText = t("socketCodeInstructions", { tagUser });
     const preparingCodeText = t("socketCodePreparing");
-    const pairingMsg = paringCodeText + preparingCodeText
-    const tagUser = sender.includes("@") ? sender.split("@")[0] : sender;
+    const pairingMsg = `${pairingCodeText}\n\n${preparingCodeText}`;
 
     await reply({
-      text: pairingMsg, { tagUser },
+      text: pairingMsg,
       mentions: [sender],
     });
     await requestSubBotLink({
@@ -44,9 +44,7 @@ export default {
       method: "code",
       phoneNumber,
       onPairingCode: async (code) => {
-        await reply(
-          {text: code}
-        );
+        await reply({ text: code });
       },
       onConnected: () =>
         void reply({
