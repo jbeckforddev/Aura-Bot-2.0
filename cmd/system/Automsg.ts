@@ -10,6 +10,8 @@ import { dirname, join } from "node:path";
 import type { WAMessage } from "baileys";
 import type { CommandContext, ExtendedWASocket } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
+import { getActiveSubBots } from "../../connection/subbotManager.ts";
+import { getActivePremBots } from "../../connection/premBotManager.ts";
 
 const COMMAND_NAMES = ["automsg"];
 const STORAGE_PATH = join(process.cwd(), "data", "automsg.json");
@@ -56,7 +58,9 @@ interface CachedQuotedMedia {
 const gAutoMsg = globalThis as unknown as {
   __auraAutoMsgCache?: LRUCache<string, CachedQuotedMedia>;
   __auraAutoMsgHooked?: WeakSet<object>;
+  __auraAutoMsgProcessedIds?: LRUCache<string, true>;
   __auraAutoMsgWriteQueue?: Promise<void>;
+  __auraAutoMsgScanInterval?: NodeJS.Timeout;
 };
 
 const quotedMediaCache = (gAutoMsg.__auraAutoMsgCache ??= new LRUCache<
@@ -67,6 +71,12 @@ const quotedMediaCache = (gAutoMsg.__auraAutoMsgCache ??= new LRUCache<
   ttl: 60 * 60 * 1000,
 }));
 
+const processedAutoMsgIds = (gAutoMsg.__auraAutoMsgProcessedIds ??=
+  new LRUCache<string, true>({
+    max: 5_000,
+    ttl: 5 * 60 * 1000,
+  }));
+
 const hookedAutoMsgSockets = (gAutoMsg.__auraAutoMsgHooked ??=
   new WeakSet<object>());
 
@@ -76,7 +86,10 @@ function loadDatabase(): AutoMsgDatabase {
       const raw = readFileSync(STORAGE_PATH, "utf8");
       const parsed = JSON.parse(raw) as Partial<AutoMsgDatabase>;
       return {
-        groups: parsed.groups && typeof parsed.groups === "object" ? parsed.groups : {},
+        groups:
+          parsed.groups && typeof parsed.groups === "object"
+            ? parsed.groups
+            : {},
         globalRules:
           parsed.globalRules && typeof parsed.globalRules === "object"
             ? parsed.globalRules
@@ -107,7 +120,10 @@ function getGroupConfig(db: AutoMsgDatabase, chatJid: string): GroupAutoMsgConfi
   if (!db.groups[chatJid].rules) {
     db.groups[chatJid].rules = {};
   }
-  if (db.groups[chatJid].mode !== "global" && db.groups[chatJid].mode !== "private") {
+  if (
+    db.groups[chatJid].mode !== "global" &&
+    db.groups[chatJid].mode !== "private"
+  ) {
     db.groups[chatJid].mode = "private";
   }
   return db.groups[chatJid];
@@ -213,19 +229,70 @@ function cacheUpsertMessage(m: WAMessage) {
   });
 }
 
-export function attachAutoMsgSniffer(sock?: ExtendedWASocket) {
-  if (!sock || typeof sock !== "object" || hookedAutoMsgSockets.has(sock)) {
-    return;
+function collectSockets(currentSock?: ExtendedWASocket): ExtendedWASocket[] {
+  const gAny = globalThis as Record<string, any>;
+  const rawList: any[] = [
+    currentSock,
+    gAny.mainSocket,
+    gAny.mainSock,
+    gAny.sock,
+    gAny.__auraWebPanel?.mainSock,
+  ];
+  try {
+    rawList.push(...(getActivePremBots?.() || []));
+  } catch {}
+  try {
+    rawList.push(...(getActiveSubBots?.() || []));
+  } catch {}
+
+  const out: ExtendedWASocket[] = [];
+  const seen = new Set<object>();
+  for (const item of rawList) {
+    const s = (item?.sock ?? item) as ExtendedWASocket | undefined;
+    if (!s || typeof s !== "object" || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
   }
-  hookedAutoMsgSockets.add(sock);
-  sock.ev?.on?.("messages.upsert", ({ messages }: { messages?: WAMessage[] }) => {
-    if (!Array.isArray(messages)) return;
-    for (const m of messages) {
-      try {
-        cacheUpsertMessage(m);
-      } catch {}
-    }
-  });
+  return out;
+}
+
+export function attachAutoMsgSniffer(sock?: ExtendedWASocket) {
+  const sockets = collectSockets(sock);
+  for (const s of sockets) {
+    if (hookedAutoMsgSockets.has(s)) continue;
+    hookedAutoMsgSockets.add(s);
+
+    s.ev?.on?.(
+      "messages.upsert",
+      ({
+        messages,
+        type,
+      }: {
+        messages?: WAMessage[];
+        type?: string;
+      }) => {
+        if (!Array.isArray(messages)) return;
+        for (const m of messages) {
+          try {
+            cacheUpsertMessage(m);
+            if (type === "notify" || !type) {
+              void handleAutoMsg(s, m).catch(() => undefined);
+            }
+          } catch {}
+        }
+      },
+    );
+  }
+}
+
+attachAutoMsgSniffer();
+if (!gAutoMsg.__auraAutoMsgScanInterval) {
+  gAutoMsg.__auraAutoMsgScanInterval = setInterval(() => {
+    try {
+      attachAutoMsgSniffer();
+    } catch {}
+  }, 4000);
+  gAutoMsg.__auraAutoMsgScanInterval.unref?.();
 }
 
 async function downloadQuotedMediaBuffer(
@@ -271,7 +338,34 @@ async function downloadQuotedMediaBuffer(
 }
 
 function normalizeTrigger(input: string): string {
-  return input.trim().toLowerCase().replace(/\s+/g, " ");
+  return input
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchesTriggerFlexible(
+  normalizedMessage: string,
+  normalizedTrigger: string,
+): boolean {
+  if (!normalizedMessage || !normalizedTrigger) return false;
+  if (normalizedMessage === normalizedTrigger) return true;
+
+  const boundaryPattern = new RegExp(
+    `(?:^|[^\\p{L}\\p{N}_])${escapeRegExp(normalizedTrigger)}(?:$|[^\\p{L}\\p{N}_])`,
+    "iu",
+  );
+  if (boundaryPattern.test(normalizedMessage)) {
+    return true;
+  }
+
+  return normalizedMessage.includes(normalizedTrigger);
 }
 
 function parseAutoMsgInput(rawText: string) {
@@ -280,6 +374,7 @@ function parseAutoMsgInput(rawText: string) {
   const hasImageFlag = /(?:^|\s)--image(?:\s|$)/i.test(trimmed);
   const hasVideoFlag = /(?:^|\s)--video(?:\s|$)/i.test(trimmed);
   const hasAudioFlag = /(?:^|\s)--audio(?:\s|$)/i.test(trimmed);
+  const hasDeletedFlag = /(?:^|\s)--deleted(?:\s|$)/i.test(trimmed);
 
   const forcedKind: Exclude<AutoReplyKind, "text"> | undefined = hasStickerFlag
     ? "sticker"
@@ -292,16 +387,19 @@ function parseAutoMsgInput(rawText: string) {
           : undefined;
 
   const cleanedFlags = trimmed
-    .replace(/(?:^|\s)--(?:sticker|image|video|audio)(?=\s|$)/gi, " ")
+    .replace(/(?:^|\s)--(?:sticker|image|video|audio|deleted)(?=\s|$)/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
 
-  const respondSplit = cleanedFlags.match(/^([\s\S]+?)\s+--respond\s+([\s\S]+)$/i);
+  const respondSplit = cleanedFlags.match(
+    /^([\s\S]+?)\s+--respond\s+([\s\S]+)$/i,
+  );
   if (respondSplit) {
     return {
       trigger: normalizeTrigger(respondSplit[1]),
       respondText: respondSplit[2].trim(),
       forcedKind,
+      hasDeletedFlag,
     };
   }
 
@@ -309,6 +407,7 @@ function parseAutoMsgInput(rawText: string) {
     trigger: normalizeTrigger(cleanedFlags),
     respondText: "",
     forcedKind,
+    hasDeletedFlag,
   };
 }
 
@@ -331,7 +430,7 @@ function resolveRuleForMessage(
     (a, b) => b.trigger.length - a.trigger.length,
   );
   for (const r of groupEntries) {
-    if (normalizedIncoming.includes(r.trigger)) {
+    if (matchesTriggerFlexible(normalizedIncoming, r.trigger)) {
       return r;
     }
   }
@@ -348,7 +447,7 @@ function resolveRuleForMessage(
     (a, b) => b.trigger.length - a.trigger.length,
   );
   for (const r of globalEntries) {
-    if (normalizedIncoming.includes(r.trigger)) {
+    if (matchesTriggerFlexible(normalizedIncoming, r.trigger)) {
       return r;
     }
   }
@@ -364,8 +463,12 @@ export async function handleAutoMsg(
   cacheUpsertMessage(m);
 
   const chatJid = m?.key?.remoteJid;
+  const msgId = m?.key?.id;
   if (!chatJid || !m?.message) return false;
   if (m.key.fromMe) return false;
+
+  const dedupKey = `${chatJid}:${msgId || ""}`;
+  if (msgId && processedAutoMsgIds.has(dedupKey)) return false;
 
   const incomingText = extractIncomingText(m.message);
   if (!incomingText) return false;
@@ -378,12 +481,12 @@ export async function handleAutoMsg(
   const rule = resolveRuleForMessage(db, chatJid, incomingText);
   if (!rule) return false;
 
+  if (msgId) {
+    processedAutoMsgIds.set(dedupKey, true);
+  }
+
   if (rule.replyKind === "text" && rule.textReply) {
-    await sock.sendMessage(
-      chatJid,
-      { text: rule.textReply },
-      { quoted: m },
-    );
+    await sock.sendMessage(chatJid, { text: rule.textReply }, { quoted: m });
     return true;
   }
 
@@ -522,7 +625,9 @@ export default {
         `┃ • *Modo del chat:* \`${groupCfg.mode}\``,
         `┃ • *Locales (${localList.length}):* ${
           localList.length
-            ? localList.map((r) => `\`${r.trigger}\` [${r.replyKind}]`).join(", ")
+            ? localList
+                .map((r) => `\`${r.trigger}\` [${r.replyKind}]`)
+                .join(", ")
             : "ninguna"
         }`,
       ];
@@ -543,50 +648,63 @@ export default {
       return reply(lines.join("\n"));
     }
 
-    if (firstWord === "del" || firstWord === "remove" || firstWord === "eliminar") {
+    const parsed = parseAutoMsgInput(rawArgsText);
+    const isDeleteCmd =
+      parsed.hasDeletedFlag ||
+      firstWord === "del" ||
+      firstWord === "remove" ||
+      firstWord === "eliminar";
+
+    if (isDeleteCmd) {
       if (isGroup && !isAdmin && !isOwner && !isCoOwner && !isMod) {
         void react("⛔").catch(() => undefined);
         return reply(`⛔ Solo admins u owner pueden eliminar reglas.`);
       }
 
-      const targetTrigger = normalizeTrigger(
-        rawArgsText.replace(/^(?:del|remove|eliminar)\s+/i, ""),
-      );
-      if (!targetTrigger) {
-        return reply(`⚠️ Indica la palabra o frase a borrar. Ej: \`${prefix}automsg del 2026\``);
+      const rawTarget = parsed.hasDeletedFlag
+        ? parsed.trigger
+        : normalizeTrigger(
+            rawArgsText.replace(/^(?:del|remove|eliminar)\s+/i, ""),
+          );
+
+      if (!rawTarget) {
+        return reply(
+          `⚠️ Indica la palabra o frase a borrar. Ej: \`${prefix}automsg pene --deleted\``,
+        );
       }
 
       const db = loadDatabase();
       const groupCfg = getGroupConfig(db, from);
-      const existedLocal = Boolean(groupCfg.rules[targetTrigger]);
-      const existedGlobal =
-        groupCfg.mode === "global" && Boolean(db.globalRules[targetTrigger]);
+      const existedLocal = Boolean(groupCfg.rules[rawTarget]);
+      const existedGlobal = Boolean(db.globalRules[rawTarget]);
 
-      delete groupCfg.rules[targetTrigger];
-      if (groupCfg.mode === "global") {
-        delete db.globalRules[targetTrigger];
+      delete groupCfg.rules[rawTarget];
+      if (groupCfg.mode === "global" || existedGlobal) {
+        delete db.globalRules[rawTarget];
       }
       await saveDatabase(db);
 
       if (!existedLocal && !existedGlobal) {
-        return reply(`⚠️ No encontré ninguna regla activa para \`${targetTrigger}\`.`);
+        return reply(
+          `⚠️ No encontré ninguna regla activa para \`${rawTarget}\`.`,
+        );
       }
 
       void react("🗑️").catch(() => undefined);
-      return reply(`🗑️ Regla eliminada para \`${targetTrigger}\`.`);
+      return reply(`🗑️ Regla eliminada para \`${rawTarget}\`.`);
     }
 
     if (!rawArgsText) {
       return reply(
         `╭〔 🤖 ${fytBold("COMANDO AUTOMSG")} 〕⬣\n` +
-          `┃ Crea respuestas automáticas cuando alguien escriba una palabra o frase.\n` +
+          `┃ Crea respuestas automáticas cuando alguien escriba una palabra o frase (mayús/minús/alternado y en media frase).\n` +
           `┃\n` +
           `┃ • *Texto directo:* \`${prefix}automsg hola --respond uy bro\`\n` +
           `┃ • *Respondiendo a un mensaje:* \`${prefix}automsg gran año bro\` *(citando "2026")*\n` +
           `┃ • *Con sticker o imagen:* responde al sticker/imagen con \`${prefix}automsg xd --sticker\`\n` +
+          `┃ • *Eliminar regla:* \`${prefix}automsg pene --deleted\`\n` +
           `┃ • *Compartir en todos los chats:* \`${prefix}automsg global\`\n` +
           `┃ • *Solo en este chat:* \`${prefix}automsg private\`\n` +
-          `┃ • *Ver o borrar:* \`${prefix}automsg list\` / \`${prefix}automsg del <texto>\`\n` +
           `╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
       );
     }
@@ -598,7 +716,6 @@ export default {
       );
     }
 
-    const parsed = parseAutoMsgInput(rawArgsText);
     const quotedCtx = extractContextInfo(msg.message);
     const quotedRaw = quotedCtx?.quotedMessage;
     const quotedStanzaId = quotedCtx?.stanzaId || "";
@@ -678,7 +795,9 @@ export default {
       } else if (parsed.respondText) {
         if (!parsed.trigger) {
           void react("❌").catch(() => undefined);
-          return reply(`⚠️ Falta la palabra o frase antes de \`--respond\`.`);
+          return reply(
+            `⚠️ Falta la palabra o frase antes de \`--respond\`.`,
+          );
         }
 
         rule = {
@@ -724,7 +843,7 @@ export default {
 
       return reply(
         `╭〔 ✅ ${fytBold("AUTOMSG GUARDADO")} 〕⬣\n` +
-          `┃ • *Activa cuando digan:* \`${rule.trigger}\`\n` +
+          `┃ • *Activa con:* \`${rule.trigger}\` *(mayús/minús/alternado/en frase)*\n` +
           `┃ • *Tipo de respuesta:* \`${rule.replyKind}\`\n` +
           `┃ • *Alcance:* \`${scopeToUse}\`\n` +
           `╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
