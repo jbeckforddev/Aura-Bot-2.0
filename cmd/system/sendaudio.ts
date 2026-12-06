@@ -4,7 +4,7 @@ import {
   extractMessageContent,
   proto,
 } from "baileys";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { WAMessage } from "baileys";
 import type { CommandContext, ExtendedWASocket } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
@@ -31,6 +31,19 @@ interface ExtractedAudioInput {
   audioObj: Record<string, any> | null;
   docObj: Record<string, any> | null;
   videoObj: Record<string, any> | null;
+}
+
+interface RawUploadedMedia {
+  url: string;
+  directPath: string;
+  fileSha256: Buffer;
+  fileLength: number;
+}
+
+interface AckCheckResult {
+  accepted: boolean;
+  serverId?: string;
+  error?: string;
 }
 
 function extractChannelTarget(text: string): ChannelTarget | null {
@@ -314,46 +327,178 @@ async function resolveAdminChannelSocket(
   return { admin: null, channelName, detectedRole };
 }
 
+async function fetchMediaConn(
+  sock: ExtendedWASocket,
+): Promise<{ auth: string; hosts: string[] }> {
+  const res = await sock.query({
+    tag: "iq",
+    attrs: {
+      to: "s.whatsapp.net",
+      type: "set",
+      xmlns: "w:m",
+    },
+    content: [{ tag: "media_conn", attrs: {} }],
+  });
+
+  const children = Array.isArray(res?.content) ? res.content : [];
+  const mediaConn = children.find((c: any) => c?.tag === "media_conn");
+  const auth = String(mediaConn?.attrs?.auth || "");
+  const hostNodes = Array.isArray(mediaConn?.content) ? mediaConn.content : [];
+  const hosts = hostNodes
+    .filter((n: any) => n?.tag === "host" && n?.attrs?.hostname)
+    .map((n: any) => String(n.attrs.hostname));
+
+  if (!auth || hosts.length === 0) {
+    throw new Error("No se pudo obtener media_conn desde WhatsApp.");
+  }
+
+  return { auth, hosts };
+}
+
+async function uploadNewsletterAudioRaw(
+  sock: ExtendedWASocket,
+  buffer: Buffer,
+): Promise<RawUploadedMedia> {
+  const fileSha256 = createHash("sha256").update(buffer).digest();
+  const token = fileSha256.toString("base64url");
+  const { auth, hosts } = await fetchMediaConn(sock);
+
+  let lastErr = "Sin respuesta del CDN de canales";
+
+  for (const hostname of hosts) {
+    const uploadUrl = `https://${hostname}/newsletter/newsletter-audio/${token}?auth=${encodeURIComponent(auth)}&token=${token}`;
+    try {
+      const response = await fetch(uploadUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          Origin: "https://web.whatsapp.com",
+        },
+        body: new Uint8Array(buffer),
+        signal: AbortSignal.timeout(30_000),
+      });
+
+      if (!response.ok) {
+        lastErr = `CDN HTTP ${response.status}`;
+        continue;
+      }
+
+      const data = (await response.json()) as {
+        url?: string;
+        direct_path?: string;
+      };
+      const directPath = String(data.direct_path || "").trim();
+      const url = String(
+        data.url || (directPath ? `https://mmg.whatsapp.net${directPath}` : ""),
+      ).trim();
+
+      if (directPath && url) {
+        return {
+          url,
+          directPath,
+          fileSha256,
+          fileLength: buffer.length,
+        };
+      }
+      lastErr = "El CDN no devolvió direct_path";
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  throw new Error(`Fallo subiendo audio al canal: ${lastErr}`);
+}
+
+function waitForChannelAck(
+  sock: ExtendedWASocket,
+  messageId: string,
+  timeoutMs = 7000,
+): Promise<AckCheckResult> {
+  return new Promise((resolve) => {
+    const wsAny = (sock as any).ws;
+    if (!wsAny || typeof wsAny.on !== "function") {
+      resolve({ accepted: false, error: "socket ws sin listener de ACK" });
+      return;
+    }
+
+    const onAck = (node: any) => {
+      if (node?.attrs?.id !== messageId) return;
+      clearTimeout(timer);
+      wsAny.off("CB:ack", onAck);
+      const attrs = (node?.attrs || {}) as Record<string, unknown>;
+      if (attrs.error) {
+        resolve({ accepted: false, error: String(attrs.error) });
+      } else {
+        resolve({
+          accepted: true,
+          serverId: attrs.server_id ? String(attrs.server_id) : undefined,
+        });
+      }
+    };
+
+    const timer = setTimeout(() => {
+      wsAny.off("CB:ack", onAck);
+      resolve({ accepted: false, error: "timeout esperando ACK del canal" });
+    }, timeoutMs);
+    timer.unref?.();
+
+    wsAny.on("CB:ack", onAck);
+  });
+}
+
 async function sendVoiceNoteToChannel(
   sock: ExtendedWASocket,
   channelJid: string,
   pttBuffer: Buffer,
   seconds: number,
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; serverId?: string; error?: string }> {
+  const uploaded = await uploadNewsletterAudioRaw(sock, pttBuffer);
   const waveform = generateMicWaveform(pttBuffer);
-  const safeSeconds = Math.max(1, Math.min(DURACION_MAXIMA, Math.round(seconds || 1)));
+  const safeSeconds = Math.max(
+    1,
+    Math.min(DURACION_MAXIMA, Math.round(seconds || 1)),
+  );
 
-  try {
-    await sock.sendMessage(channelJid, {
-      audio: pttBuffer,
-      mimetype: "audio/ogg; codecs=opus",
-      ptt: true,
-      seconds: safeSeconds,
-      waveform,
-    } as any);
-    return { ok: true };
-  } catch (err) {
-    const primaryErr = err instanceof Error ? err.message : String(err);
-    try {
-      const msgId = `3EB0${randomBytes(9).toString("hex").toUpperCase()}`;
-      await sock.sendMessage(
-        channelJid,
-        {
-          audio: pttBuffer,
-          mimetype: "audio/ogg; codecs=opus",
-          ptt: true,
-          seconds: safeSeconds,
-          waveform,
-        } as any,
-        { messageId: msgId },
-      );
-      return { ok: true };
-    } catch (retryErr) {
-      const secondaryErr =
-        retryErr instanceof Error ? retryErr.message : String(retryErr);
-      return { ok: false, error: secondaryErr || primaryErr };
-    }
+  const encoded = proto.Message.encode(
+    proto.Message.fromObject({
+      audioMessage: {
+        url: uploaded.url,
+        directPath: uploaded.directPath,
+        fileSha256: uploaded.fileSha256,
+        fileLength: uploaded.fileLength,
+        mimetype: "audio/ogg; codecs=opus",
+        ptt: true,
+        seconds: safeSeconds,
+        waveform,
+      },
+    }),
+  ).finish();
+
+  const messageId = `3EB0${randomBytes(9).toString("hex").toUpperCase()}`;
+  const ackPromise = waitForChannelAck(sock, messageId, 7000);
+
+  await (sock as any).sendNode({
+    tag: "message",
+    attrs: {
+      id: messageId,
+      to: channelJid,
+      type: "media",
+    },
+    content: [
+      {
+        tag: "plaintext",
+        attrs: { mediatype: "ptt" },
+        content: Buffer.from(encoded),
+      },
+    ],
+  });
+
+  const ack = await ackPromise;
+  if (!ack.accepted) {
+    return { ok: false, error: ack.error || "Rechazado por el servidor" };
   }
+
+  return { ok: true, serverId: ack.serverId };
 }
 
 export default {
@@ -480,7 +625,9 @@ export default {
         admin.sock,
         admin.jid,
         pttBuffer,
-        rawSeconds > 0 ? rawSeconds : Math.max(1, Math.round(pttBuffer.length / 6000)),
+        rawSeconds > 0
+          ? rawSeconds
+          : Math.max(1, Math.round(pttBuffer.length / 6000)),
       );
 
       if (!sendRes.ok) {
@@ -499,6 +646,7 @@ export default {
           `┃ • *Canal:* ${admin.name}\n` +
           `┃ • *Formato:* ${alreadyOpus ? "Original OGG/Opus (micrófono)" : "Convertido a OGG/Opus (micrófono)"}\n` +
           `┃ • *Origen:* \`${inputMime}\`\n` +
+          `┃ • *Post ID:* \`${sendRes.serverId || "OK"}\`\n` +
           `┃ • *Rol:* ${admin.role}\n` +
           `╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
       );
