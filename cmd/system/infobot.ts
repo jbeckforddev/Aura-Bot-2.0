@@ -142,6 +142,7 @@ export default {
     textoInfo += t("cmd_value0_value1_a67c398b", { value0: fytBold(t("cmd_fecha_51334726")), value1: new Date().toLocaleDateString("es-CR") });
     textoInfo += t("cmd_value0_value1_a67c398b", { value0: fytBold(t("cmd_sub_bots_7c3aeed5")), value1: activeSubBots });
     textoInfo += t("cmd_value0_value1_a67c398b", { value0: fytBold(t("cmd_prem_bots_count")), value1: activePremBots });
+    textoInfo += t("cmd_value0_value1_a67c398b", { value0: fytBold(t("cmd_registered_users_count")), value1: db.getUserCount()});
     textoInfo += t("cmd_value0_value1_a67c398b", { value0: fytBold(t("cmd_url_b7547cc8")), value1: chanellink });
     textoInfo += t("cmd_text_14518c16");
 

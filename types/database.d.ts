@@ -298,6 +298,7 @@ export interface IDatabase {
   deleteBot(jid: string): void;
   invalidateBotDbCache?(key?: string): void;
   getAllUsers(): DatabaseUser[];
+  getUserCount(): number;
   getAllBots(): DatabaseBot[];
   getActiveBots?(): DatabaseBot[];
   hasRoles(jid: string, roles: string[], lid?: string): Record<string, boolean>;

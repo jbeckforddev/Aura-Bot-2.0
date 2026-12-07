@@ -434,6 +434,9 @@ const stmts = {
   updateBotType: db_instance.prepare(
     "UPDATE bots SET bot_type = ?, data = ? WHERE jid = ?",
   ),
+  countUsers: db_instance.prepare < [], { total: number } > (
+  "SELECT COUNT(*) AS total FROM users"
+  ),
   deleteBot: db_instance.prepare("DELETE FROM bots WHERE jid = ?"),
 };
 
@@ -1366,6 +1369,10 @@ function migrateBotTypes(): void {
   invalidateBotTypeCache();
   migrate();
 }
+const USER_COUNT_TTL = 60_000;
+
+let userCountCache = 0;
+let userCountExpiresAt = 0;
 
 export const db: IDatabase = {
   getUser,
@@ -1471,6 +1478,16 @@ export const db: IDatabase = {
         ? dataObject.userLang
         : (merged.userLang ?? payload.userLang ?? currentData?.userLang ?? null),
     );
+    getUserCount(): number {
+      const now = Date.now();
+  
+    if (now >= userCountExpiresAt) {
+       userCountCache = stmts.countUsers.get() !.total;
+       userCountExpiresAt = now + USER_COUNT_TTL;
+    }
+  
+  return userCountCache;
+},
 
     delete payload.data;
     delete payload.aura;
