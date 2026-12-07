@@ -2,6 +2,7 @@ import type { WAMessage, proto as ProtoType } from "baileys";
 import {
   areJidsSameUser,
   downloadMediaMessage,
+  downloadContentFromMessage,
   generateWAMessageFromContent,
   normalizeMessageContent,
   proto,
@@ -96,26 +97,47 @@ const COLORES: Record<string, string> = {
 
 const RANDOM_HEX = Object.values(COLORES);
 
-const TEMAS_TONALES: Record<string, string> = {
-  azul: "Royal-Blue@Tonal",
-  "royal-blue": "Royal-Blue@Tonal",
-  royalblue: "Royal-Blue@Tonal",
-  rojo: "Crimson@Tonal",
-  crimson: "Crimson@Tonal",
-  verde: "Emerald@Tonal",
-  emerald: "Emerald@Tonal",
-  morado: "Violet@Tonal",
-  purpura: "Tyrian-Purple@Minimal",
-  purple: "Tyrian-Purple@Minimal",
-  violeta: "Violet@Tonal",
-  violet: "Violet@Tonal",
-  rosa: "Rose@Tonal",
-  rose: "Rose@Tonal",
-  naranja: "Sunset@Tonal",
-  sunset: "Sunset@Tonal",
-  negro: "Graphite@Tonal",
-  graphite: "Graphite@Tonal",
+// Bubble scheme IDs are distinct from custom wallpaper RGB values.
+const BUBBLE_SCHEMES: Record<string, string> = {
+  azul: "Royal-Blue", blue: "Royal-Blue", royalblue: "Royal-Blue",
+  "royal-blue": "Royal-Blue", azuloscuro: "Dark-Cerulean",
+  celeste: "Sky-Blue", cian: "Merino-Teal", cyan: "Merino-Teal", turquesa: "Merino-Teal",
+  rojo: "Red", red: "Red", crimson: "Red",
+  verde: "WhatsApp-Green", green: "WhatsApp-Green", verdeoscuro: "Charcoal-Green",
+  emerald: "Emerald", esmeralda: "Emerald",
+  morado: "Tyrian-Purple", purpura: "Tyrian-Purple", purple: "Tyrian-Purple",
+  violeta: "Tyrian-Purple", violet: "Tyrian-Purple", indigo: "Pearl-Indigo",
+  rosa: "Pink", pink: "Pink", rose: "Pink",
+  naranja: "Sunset-Orange", orange: "Sunset-Orange", sunset: "Sunset-Orange",
+  amarillo: "Warm-Yellow", yellow: "Warm-Yellow", dorado: "Warm-Yellow",
+  vino: "Persian-Plum", cafe: "Brown", gris: "Dune-Mono",
+  negro: "Default-Mono", black: "Default-Mono", graphite: "Default-Mono",
+  blanco: "Cream", white: "Cream",
 };
+const SCHEME_IDS = [
+  "Default", "WhatsApp-Green", "Pearl-Indigo", "Tyrian-Purple", "Sunset-Orange",
+  "Merino-Teal", "Royal-Blue", "Dark-Cerulean", "Charcoal-Green", "Persian-Plum",
+  "Dune-Mono", "Default-Blue", "Default-Mono", "Sky-Blue", "Brown", "Cream",
+  "Emerald", "Lemon", "Lime", "Pink", "Red", "Sunrise-Orange", "Warm-Yellow",
+];
+
+function schemeKey(raw: string): string {
+  return raw.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+function findBubbleScheme(raw: string): string | undefined {
+  const [base, ...variants] = raw.trim().split("@");
+  const key = schemeKey(base);
+  const mapped = BUBBLE_SCHEMES[key] || SCHEME_IDS.find(id => id.toLowerCase() === key);
+  if (!mapped) return undefined;
+  if (!variants.length) return mapped;
+  const suffix = variants.map(v => {
+    const k = v.toLowerCase();
+    return k === "minimal" ? "Minimal" : k === "tonal" ? "Tonal" : "";
+  });
+  if (suffix.some(v => !v) || suffix.length > 2) return undefined;
+  return [mapped, ...suffix].join("@");
+}
 
 function resolveRgbHex(token: string): string | null {
   const clean = token
@@ -159,11 +181,9 @@ function shiftArgbUint32(rgbHex: string, factor: number, alpha = 255): number {
 }
 
 function normalizeColorScheme(raw: string): string {
-  const trimmed = raw.trim();
-  const baseKey = trimmed.replace(/@.*$/, "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  const mapped = TEMAS_TONALES[baseKey];
-  if (mapped) return mapped;
-  return trimmed.includes("@") ? trimmed : `${trimmed}@Tonal`;
+  const scheme = findBubbleScheme(raw);
+  if (!scheme) throw new Error("Tema de burbujas no reconocido.");
+  return scheme;
 }
 
 function extractContextInfo(message: ProtoType.IMessage | null | undefined) {
@@ -196,24 +216,82 @@ function extractTargetImage(
 ): WAMessage | null {
   const current = normalizeMessageContent(msg.message);
   if (current?.imageMessage) {
-    return msg;
+    return { ...msg, message: { imageMessage: current.imageMessage } };
   }
 
-  const quotedCtx = extractContextInfo(current);
-  const quotedMsg = normalizeMessageContent(quotedCtx?.quotedMessage);
-  if (quotedMsg?.imageMessage && quotedCtx?.stanzaId) {
-    return {
-      key: {
-        remoteJid: quotedCtx.remoteJid || remoteJid,
-        id: quotedCtx.stanzaId,
-        participant: quotedCtx.participant || undefined,
-        fromMe: isParticipantSelf(quotedCtx.participant, sock),
-      },
-      message: quotedMsg,
-    } as unknown as WAMessage;
+  const ctx = extractContextInfo(current);
+  const quoted = normalizeMessageContent(ctx?.quotedMessage);
+  if (!quoted?.imageMessage || !ctx?.stanzaId) return null;
+  if (ctx.remoteJid && ctx.remoteJid !== remoteJid) {
+    throw new Error("Responde a una imagen del mismo grupo.");
+  }
+  if (quoted.imageMessage.viewOnce) {
+    throw new Error("Usa una imagen normal, no de visualización única.");
   }
 
-  return null;
+  const participant = ctx.participant || undefined;
+  return {
+    key: {
+      remoteJid,
+      id: ctx.stanzaId,
+      participant,
+      fromMe: isParticipantSelf(participant, sock),
+    },
+    message: { imageMessage: quoted.imageMessage },
+  } as WAMessage;
+}
+
+function sameBytes(a: Uint8Array | null | undefined, b: Uint8Array | null | undefined): boolean {
+  return Boolean(a?.length && b?.length && Buffer.from(a).equals(Buffer.from(b)));
+}
+
+async function downloadTargetWallpaper(target: WAMessage, sock: CommandContext["sock"]): Promise<Buffer> {
+  const quoted = target.message?.imageMessage;
+  if (!quoted) throw new Error("No se encontró la imagen.");
+  const lookup = (sock as CommandContext["sock"] & {
+    getCachedMessage?: (key: WAMessage["key"]) => Promise<ProtoType.IMessage | undefined>;
+  }).getCachedMessage;
+
+  let original = quoted;
+  if (typeof lookup === "function") {
+    const cached = normalizeMessageContent(await lookup(target.key))?.imageMessage;
+    // Existing stores are keyed by message ID. Only trust the original
+    // when its cryptographic media identity matches the quoted payload.
+    if (cached && !cached.viewOnce && (
+      sameBytes(quoted.mediaKey, cached.mediaKey) ||
+      sameBytes(quoted.fileSha256, cached.fileSha256) ||
+      sameBytes(quoted.fileEncSha256, cached.fileEncSha256)
+    )) {
+      original = { ...quoted, ...cached };
+    }
+  }
+  if (!original.mediaKey?.length) {
+    throw new Error("La cita no incluye la clave de la foto original. Reenvía la imagen al grupo y vuelve a intentarlo.");
+  }
+
+  const normalized: WAMessage = {
+    ...target,
+    message: { imageMessage: { ...original, url: original.url ?? null } },
+  };
+
+  // downloadMediaMessage checks for a URL property even for directPath-only
+  // quotes. Direct download also handles these without altering the sender.
+  let stream;
+  try {
+    stream = await downloadContentFromMessage(original, "image", {
+      options: { signal: AbortSignal.timeout(20_000) },
+    });
+  } catch {
+    stream = await downloadMediaMessage(
+      normalized, "stream", { options: { signal: AbortSignal.timeout(20_000) } },
+      { logger: sock.logger, reuploadRequest: m => sock.updateMediaMessage(m) },
+    );
+  }
+  try {
+    return await collectWallpaper(stream);
+  } finally {
+    stream.destroy();
+  }
 }
 
 const MAX_WALLPAPER_BYTES = 8 * 1024 * 1024;
@@ -290,19 +368,8 @@ async function downloadWallpaperUrl(raw: string, signal = AbortSignal.timeout(20
 }
 
 function resolveWallpaperColor(raw: string): string | undefined {
-  const clean = raw.trim();
-  if (!clean) return undefined;
-  const key = clean.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  if (["purpura", "purple", "morado"].includes(key)) return "Tyrian-Purple@Minimal";
-  if (clean.includes("@")) {
-    if (!/^[a-z][a-z0-9-]*@(Minimal|Tonal)$/i.test(clean)) {
-      throw new Error("Tema no reconocido.");
-    }
-    return clean;
-  }
-  const mapped = TEMAS_TONALES[key];
-  if (!mapped) throw new Error("Elige un tema de color compatible con una imagen (por ejemplo, púrpura o azul).");
-  return mapped;
+  if (!raw.trim()) return undefined;
+  return normalizeColorScheme(raw);
 }
 
 async function relayChatTheme(
@@ -334,6 +401,7 @@ async function relayChatTheme(
 
   await sock.relayMessage(jid, waMessage.message!, {
     messageId: waMessage.key.id!,
+    additionalAttributes: { type: "media" },
   });
 }
 
@@ -398,17 +466,7 @@ export default {
         if (url) {
           image = await downloadWallpaperUrl(url);
         } else {
-          const stream = await downloadMediaMessage(
-            targetImage!,
-            "stream",
-            {},
-            { logger: sock.logger, reuploadRequest: (m) => sock.updateMediaMessage(m) },
-          );
-          try {
-            image = await collectWallpaper(stream);
-          } finally {
-            stream.destroy();
-          }
+          image = await downloadTargetWallpaper(targetImage!, sock);
         }
 
         // The fork encrypts with Chat Wallpaper keys, uploads to the
@@ -434,7 +492,7 @@ export default {
             `• *Foto propia:* Envía o responde a una foto con \`${prefix}tema\` o \`${prefix}tema púrpura\`\n` +
             `• *Imagen URL:* \`${prefix}tema URL\` o \`${prefix}tema URL|púrpura\`\n` +
             `• *Color sólido:* \`${prefix}fondo rojo\` o \`${prefix}fondo #1A1A2E -nodoodle\`\n` +
-            `• *Tema tonal:* \`${prefix}fondo tema Royal-Blue\`\n` +
+            `• *Burbujas:* \`${prefix}tema tema púrpura\` o \`${prefix}tema Royal-Blue@Tonal\`\n` +
             `• *Predeterminado:* \`${prefix}fondo default\`\n` +
             `• *Quitar fondo:* \`${prefix}fondo reset\`\n` +
             `╰━━━━━━━━━━━━⬣`,
@@ -469,6 +527,14 @@ export default {
         return await ctx.reply({ text: `✅ Tema aplicado: \`${colorSchemeId}\`` });
       }
 
+      // Direct scheme IDs work for bubble-only changes, without replacing a wallpaper.
+      const directScheme = findBubbleScheme(raw);
+      if (directScheme && (raw.includes("@") || !resolveRgbHex(raw))) {
+        await sock.setChatTheme(from, directScheme);
+        await sock.sendMessage(from, { react: { text: "✅", key: msg.key } });
+        return await ctx.reply({ text: `✅ Tema enviado: \`${directScheme}\`.` });
+      }
+
       const rgbLight = resolveRgbHex(args[0] || "");
       if (!rgbLight) {
         throw new Error(`Color no reconocido: "${args[0]}".`);
@@ -497,7 +563,7 @@ export default {
       const colorSchemeId =
         themeIdx !== -1 && args[themeIdx + 1]
           ? normalizeColorScheme(args[themeIdx + 1])
-          : undefined;
+          : findBubbleScheme(args[0] || "");
 
       const chatThemeSetting: Record<string, any> = {
         solidColor: {
