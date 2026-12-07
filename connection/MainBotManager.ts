@@ -1,7 +1,6 @@
 import makeWASocket, {
   DisconnectReason,
   Browsers,
-  fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   useSQLiteAuthState,
   jidNormalizedUser,
@@ -38,12 +37,9 @@ import type {
 } from "../types/index";
 import { buildGroupWelcome } from "../core/groupWelcome.ts";
 
-
 export const logger = operationLogger.child({ component: "main-bot" });
 
 const MAX_MAIN_RECONNECT_ATTEMPTS = 10;
-const WA_WEB_VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const WA_WEB_VERSION_TIMEOUT_MS = 8000;
 const PAIRING_CODE_REQUEST_DELAY_MS = 3000;
 
 const reconnectTimers = new Map<string, NodeJS.Timeout>();
@@ -105,9 +101,6 @@ function resolveMainSessionDirectory(sessionName: string): string {
 
   return preferred;
 }
-
-let waWebVersionPromise: Promise<[number, number, number]> | undefined;
-let waWebVersionExpiresAt = 0;
 
 export const GroupCache = new LRUCache({ max: 1000, ttl: 5 * 60, ttlAutopurge: true });
 
@@ -178,37 +171,6 @@ async function removeSessionFolder(sessionName: string) {
     sessionName,
   );
   await rm(authFolder, { recursive: true, force: true }).catch(() => undefined);
-}
-
-function getWaWebVersion(): Promise<[number, number, number]> {
-  if (!waWebVersionPromise || Date.now() >= waWebVersionExpiresAt) {
-    waWebVersionExpiresAt = Date.now() + WA_WEB_VERSION_CACHE_TTL_MS;
-    let timeout: NodeJS.Timeout;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeout = setTimeout(
-        () =>
-          reject(
-            new Error(
-              `La consulta de versión de WhatsApp Web superó ${WA_WEB_VERSION_TIMEOUT_MS} ms.`,
-            ),
-          ),
-        WA_WEB_VERSION_TIMEOUT_MS,
-      );
-    });
-    waWebVersionPromise = Promise.race([
-      fetchLatestWaWebVersion().then(
-        ({ version }) => version as [number, number, number],
-      ),
-      timeoutPromise,
-    ])
-      .finally(() => clearTimeout(timeout))
-      .catch((error) => {
-        waWebVersionPromise = undefined;
-        waWebVersionExpiresAt = 0;
-        throw error;
-      });
-  }
-  return waWebVersionPromise;
 }
 
 function resetReconnectAttempts(sessionName: string) {
@@ -388,16 +350,6 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
 
   pairingMethod ??= "qr";
 
-  let version: [number, number, number] | undefined;
-  try {
-    version = await getWaWebVersion();
-  } catch {
-    logInfo(
-      "No se pudo obtener la versión de WhatsApp Web; usando la interna de Baileys.",
-      "warn",
-    );
-  }
-
   const signalKeyCache = createBoundedCacheStore(1500, 5 * 60 * 1000);
   const msgRetryCounterCache = createBoundedCacheStore(500, 3 * 60 * 1000);
   const userDevicesCache = createBoundedCacheStore(1500, 5 * 60 * 1000);
@@ -409,7 +361,6 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
   };
 
   const sock = makeWASocket({
-    version: version || [2, 3000, 1042466098],
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, logger, signalKeyCache),
