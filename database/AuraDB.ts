@@ -369,6 +369,9 @@ const groupSelectColumns = groupColumns
   .join(", ");
 
 const stmts = {
+  countUsers: db_instance.prepare<[], { total: number }>(
+    "SELECT COUNT(*) AS total FROM users",
+  ),
   getUser: db_instance.prepare<[string], UserDbRow>("SELECT rowid AS userRowId, * FROM users WHERE jid = ?"),
   recordCommandUse: db_instance.prepare(`
     UPDATE users SET cmdsUsedCount = COALESCE(cmdsUsedCount, 0) + 1, aura_points = ?, aura_level = ?
@@ -433,9 +436,6 @@ const stmts = {
   ),
   updateBotType: db_instance.prepare(
     "UPDATE bots SET bot_type = ?, data = ? WHERE jid = ?",
-  ),
-  countUsers: db_instance.prepare < [], { total: number } > (
-  "SELECT COUNT(*) AS total FROM users"
   ),
   deleteBot: db_instance.prepare("DELETE FROM bots WHERE jid = ?"),
 };
@@ -1369,12 +1369,20 @@ function migrateBotTypes(): void {
   invalidateBotTypeCache();
   migrate();
 }
-const USER_COUNT_TTL = 60_000;
 
+const USER_COUNT_TTL = 60_000;
 let userCountCache = 0;
 let userCountExpiresAt = 0;
 
 export const db: IDatabase = {
+  getUserCount(): number {
+    const now = Date.now();
+    if (now >= userCountExpiresAt) {
+      userCountCache = stmts.countUsers.get()?.total ?? 0;
+      userCountExpiresAt = now + USER_COUNT_TTL;
+    }
+    return userCountCache;
+  },
   getUser,
   getGroup,
   getBot,
@@ -1478,16 +1486,6 @@ export const db: IDatabase = {
         ? dataObject.userLang
         : (merged.userLang ?? payload.userLang ?? currentData?.userLang ?? null),
     );
-    getUserCount(): number {
-      const now = Date.now();
-  
-    if (now >= userCountExpiresAt) {
-       userCountCache = stmts.countUsers.get() !.total;
-       userCountExpiresAt = now + USER_COUNT_TTL;
-    }
-  
-  return userCountCache;
-},
 
     delete payload.data;
     delete payload.aura;
