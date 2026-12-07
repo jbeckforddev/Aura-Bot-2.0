@@ -4,11 +4,13 @@ import {
   downloadMediaMessage,
   generateWAMessageFromContent,
   normalizeMessageContent,
-  prepareWAMessageMedia,
   proto,
 } from "baileys";
 import type { CommandContext } from "../../types/commands.d.ts";
 import { fytBold } from "../../core/socketText.ts";
+import { lookup } from "node:dns/promises";
+import { get } from "node:https";
+import { isIP } from "node:net";
 
 let solidColorPatched = false;
 
@@ -72,6 +74,7 @@ const COLORES: Record<string, string> = {
   green: "#25D366",
   verdeoscuro: "#1B5E20",
   morado: "#9C27B0",
+  purpura: "#9C27B0",
   purple: "#9C27B0",
   violeta: "#673AB7",
   indigo: "#3F51B5",
@@ -102,6 +105,9 @@ const TEMAS_TONALES: Record<string, string> = {
   verde: "Emerald@Tonal",
   emerald: "Emerald@Tonal",
   morado: "Violet@Tonal",
+  purpura: "Tyrian-Purple@Minimal",
+  purple: "Tyrian-Purple@Minimal",
+  violeta: "Violet@Tonal",
   violet: "Violet@Tonal",
   rosa: "Rose@Tonal",
   rose: "Rose@Tonal",
@@ -154,7 +160,7 @@ function shiftArgbUint32(rgbHex: string, factor: number, alpha = 255): number {
 
 function normalizeColorScheme(raw: string): string {
   const trimmed = raw.trim();
-  const baseKey = trimmed.replace(/@.*$/, "").toLowerCase();
+  const baseKey = trimmed.replace(/@.*$/, "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const mapped = TEMAS_TONALES[baseKey];
   if (mapped) return mapped;
   return trimmed.includes("@") ? trimmed : `${trimmed}@Tonal`;
@@ -210,10 +216,93 @@ function extractTargetImage(
   return null;
 }
 
-function toBytes(val: unknown): Uint8Array {
-  if (val instanceof Uint8Array) return val;
-  if (typeof val === "string") return Buffer.from(val, "base64");
-  return new Uint8Array();
+const MAX_WALLPAPER_BYTES = 8 * 1024 * 1024;
+
+function isPublicIpv4(address: string): boolean {
+  if (isIP(address) !== 4) return false;
+  const [a, b, c] = address.split(".").map(Number);
+  return !(
+    a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && (b === 0 || b === 168 || (b === 88 && c === 99))) ||
+    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
+    (a === 203 && b === 0 && c === 113)
+  );
+}
+
+async function collectWallpaper(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of stream) {
+    size += chunk.byteLength;
+    if (size > MAX_WALLPAPER_BYTES) throw new Error("La imagen supera los 8 MB.");
+    chunks.push(Buffer.from(chunk));
+  }
+  const image = Buffer.concat(chunks, size);
+  const jpeg = image.length >= 3 && image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff;
+  const png = image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  const webp = image.toString("ascii", 0, 4) === "RIFF" && image.toString("ascii", 8, 12) === "WEBP";
+  if (!jpeg && !png && !webp) throw new Error("Usa una imagen JPG, PNG o WebP válida.");
+  return image;
+}
+
+// Resolve once and connect to the verified IP, keeping the original TLS
+// hostname. Revalidate every redirect to avoid private-network requests.
+async function downloadWallpaperUrl(raw: string, signal = AbortSignal.timeout(20_000), redirects = 0): Promise<Buffer> {
+  const url = new URL(raw);
+  if (url.protocol !== "https:" || url.username || url.password ||
+      (url.port && url.port !== "443") || isIP(url.hostname) ||
+      !url.hostname.includes(".")) {
+    throw new Error("Usa una URL HTTPS pública y directa a una imagen.");
+  }
+  if (redirects > 3) throw new Error("Demasiadas redirecciones.");
+  signal.throwIfAborted();
+  const { address } = await lookup(url.hostname, { family: 4 });
+  if (!isPublicIpv4(address)) throw new Error("La URL no apunta a una dirección pública.");
+  signal.throwIfAborted();
+  const response = await new Promise<import("node:http").IncomingMessage>((resolve, reject) => {
+    get({
+      protocol: "https:",
+      hostname: address,
+      servername: url.hostname,
+      port: 443,
+      path: url.pathname + url.search,
+      headers: { Host: url.host, Accept: "image/*" },
+      agent: false,
+      signal,
+    }, resolve).once("error", reject);
+  });
+  try {
+    const status = response.statusCode ?? 0;
+    if ([301, 302, 303, 307, 308].includes(status) && response.headers.location) {
+      response.destroy();
+      return await downloadWallpaperUrl(new URL(response.headers.location, url).href, signal, redirects + 1);
+    }
+    if (status !== 200) throw new Error(`No se pudo descargar la imagen (HTTP ${status}).`);
+    if (Number(response.headers["content-length"]) > MAX_WALLPAPER_BYTES) {
+      throw new Error("La imagen supera los 8 MB.");
+    }
+    return await collectWallpaper(response);
+  } finally {
+    response.destroy();
+  }
+}
+
+function resolveWallpaperColor(raw: string): string | undefined {
+  const clean = raw.trim();
+  if (!clean) return undefined;
+  const key = clean.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (["purpura", "purple", "morado"].includes(key)) return "Tyrian-Purple@Minimal";
+  if (clean.includes("@")) {
+    if (!/^[a-z][a-z0-9-]*@(Minimal|Tonal)$/i.test(clean)) {
+      throw new Error("Tema no reconocido.");
+    }
+    return clean;
+  }
+  const mapped = TEMAS_TONALES[key];
+  if (!mapped) throw new Error("Elige un tema de color compatible con una imagen (por ejemplo, púrpura o azul).");
+  return mapped;
 }
 
 async function relayChatTheme(
@@ -276,60 +365,62 @@ export default {
 
       const targetImage = extractTargetImage(msg, from, sock);
 
-      if (
-        targetImage &&
-        !["tema", "theme", "animado", "live", "reset", "clear", "default"].includes(sub)
-      ) {
-        const imageBuffer = await downloadMediaMessage(
-          targetImage,
-          "buffer",
-          {},
-          {
-            logger: console as any,
-            reuploadRequest: sock.updateMediaMessage as (m: WAMessage) => Promise<WAMessage>,
-          },
-        );
+      const raw = args.join(" ").trim();
+      const urlInput = /^https?:\/\//i.test(raw);
+      const controls = ["tema", "theme", "animado", "live", "reset", "clear", "quitar", "default", "predeterminado"];
 
-        const uploaded = await prepareWAMessageMedia(
-          { image: imageBuffer as Buffer },
-          { upload: sock.waUploadToServer },
-        );
-
-        const img = uploaded.imageMessage;
-        if (!img?.directPath || !img.mediaKey || !img.fileEncSha256 || !img.fileSha256) {
-          throw new Error("No se obtuvieron las llaves cifradas al subir la imagen.");
+      if (urlInput || (targetImage && !controls.includes(sub))) {
+        let url: string | undefined;
+        let colorArgs: string[];
+        if (urlInput) {
+          const parts = raw.split("|");
+          if (parts.length > 2) throw new Error(`Usa ${prefix}tema URL|color.`);
+          url = parts[0].trim();
+          colorArgs = (parts[1] || "").trim().split(/\s+/).filter(Boolean);
+        } else {
+          colorArgs = raw.replace(/^\|\s*/, "").split(/\s+/).filter(Boolean);
         }
 
-        const dimArg = args.find((a) => /^0?\.\d+$|^1(\.0+)?$|^0$/.test(a));
-        const dimLevel = dimArg ? Math.max(0, Math.min(1, parseFloat(dimArg))) : 0.25;
+        const dimArg = colorArgs.find((a) => /^(?:0(?:\.\d+)?|1(?:\.0+)?|\.\d+)$/.test(a));
+        const dimLevel = dimArg ? Number(dimArg) : 0;
+        const themeIdx = colorArgs.findIndex((a) => a === "-t" || a === "--tema");
+        if (themeIdx !== -1 && !colorArgs[themeIdx + 1]) throw new Error("Indica un tema de color.");
+        const color = themeIdx !== -1
+          ? colorArgs[themeIdx + 1]
+          : colorArgs.filter((a) => a !== dimArg).join(" ");
+        const colorSchemeId = resolveWallpaperColor(color);
 
-        const themeIdx = args.findIndex((a) => a === "-t" || a === "--tema");
-        const colorSchemeId =
-          themeIdx !== -1 && args[themeIdx + 1]
-            ? normalizeColorScheme(args[themeIdx + 1])
-            : undefined;
-
-        const chatThemeSetting: Record<string, any> = {
-          customImage: {
-            directPath: img.directPath,
-            mediaKey: toBytes(img.mediaKey),
-            fileEncSha256: toBytes(img.fileEncSha256),
-            fileSha256: toBytes(img.fileSha256),
-            dimLevel,
-          },
-        };
-
-        if (colorSchemeId) {
-          chatThemeSetting.colorSchemeId = colorSchemeId;
+        if (typeof sock.setChatWallpaper !== "function") {
+          throw new Error("Actualiza Baileys a la versión con soporte de wallpapers.");
         }
 
-        await relayChatTheme(sock, from, chatThemeSetting);
+        let image: Buffer;
+        if (url) {
+          image = await downloadWallpaperUrl(url);
+        } else {
+          const stream = await downloadMediaMessage(
+            targetImage!,
+            "stream",
+            {},
+            { logger: sock.logger, reuploadRequest: (m) => sock.updateMediaMessage(m) },
+          );
+          try {
+            image = await collectWallpaper(stream);
+          } finally {
+            stream.destroy();
+          }
+        }
 
-        await sock.sendMessage(from, {
-          react: { text: "✅", key: msg.key },
-        });
+        // The fork encrypts with Chat Wallpaper keys, uploads to the
+        // wallpaper endpoint, and sends customImage and color in one message.
+        const options = { dimLevel, ...(colorSchemeId ? { colorSchemeId } : {}) };
+        await sock.setChatWallpaper(from, image, options);
+
+        await sock.sendMessage(from, { react: { text: "✅", key: msg.key } });
         return await ctx.reply({
-          text: `✅ ${fytBold("Fondo personalizado sincronizado")} para todo el grupo.`,
+          text: colorSchemeId
+            ? `✅ ${fytBold("Fondo y tema enviados")} para el grupo.`
+            : `✅ ${fytBold("Fondo personalizado enviado")} para el grupo.`,
         });
       }
 
@@ -340,7 +431,8 @@ export default {
         return await ctx.reply({
           text:
             `╭〔 🎨 ${fytBold("Fondo y Tema de Grupo")} 〕⬣\n` +
-            `• *Foto propia:* Responde a una foto con \`${prefix}fondo\`\n` +
+            `• *Foto propia:* Envía o responde a una foto con \`${prefix}tema\` o \`${prefix}tema púrpura\`\n` +
+            `• *Imagen URL:* \`${prefix}tema URL\` o \`${prefix}tema URL|púrpura\`\n` +
             `• *Color sólido:* \`${prefix}fondo rojo\` o \`${prefix}fondo #1A1A2E -nodoodle\`\n` +
             `• *Tema tonal:* \`${prefix}fondo tema Royal-Blue\`\n` +
             `• *Predeterminado:* \`${prefix}fondo default\`\n` +
