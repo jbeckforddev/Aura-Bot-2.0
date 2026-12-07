@@ -415,7 +415,7 @@ export default {
   },
   get aliases() {
     return this.name;
-  }
+  },
   description: "Cambia el fondo de pantalla y tema del chat sincronizado para todos.",
   category: "group",
   adminOnly: false,
