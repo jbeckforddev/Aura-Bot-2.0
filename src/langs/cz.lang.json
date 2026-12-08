@@ -19,7 +19,7 @@
   "subbotOnline": "╭〔 AURA REED〕⬣\n┃ ✅ SUB-BOT ONLINE\n╰━━━━━━━━━━━━⬣\n┃ > Dílčí robot je online a připojený k WhatsApp.\n┃ > Pro odpojení zadejte `{{prefix}}logout`\n┃ > zavřete relaci podřízeného robota.",
   "notEnoughCoins": "╭〔 ⚠️ AURA REED 〕⬣\n┃ 💸 NEDOSTATEČNÁ ROVNOVÁHA\n╰━━━━━━━━━━━━⬣\n┃ > Nemáte dost {{currencyName}}\n┃ > ke stažení {{typeMedia}}.\n┃ > Potřebujete minimálně\n┃ > *{{requiredAmount}}*\n┃ > ke stažení {{typeMedia}}.\n\n┃ > Máte *{{userBalance}}*\n┃ > ve vaší peněžence. Vložit nebo vydělat\n┃ > více {{currencyName}} ke stažení\n┃ > více {{typeMedia}}.\n\n╰━━〔 AURA ECONOMY 〕━━⬣\n",
   "pluginsOff": "╭〔 ⚠️ SYSTÉM ZÁSUVEK 〕⬣\n┃ PŘÍKAZY VYPNUTY\n╰━━━━━━━━━━━━⬣\n\n┃ > Příkazy {{pluginCategory}}\n┃ > jsou v této skupině zakázány.\n┣━━━━━━━━━━━━⬣\n┃ > Správce skupiny může\n┃ > povolte je pomocí\n┃ > `{{prefix}}enable {{pluginCategoryPlain}}`\n\n╰〔 ⚡ SYSTEM ALERT 〕⬣",
-  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Vaše ID je @lid. Zadejte své číslo WhatsApp ručně, včetně kódu země. Příklad: {{example}}",
+  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Nepodařilo se mi automaticky zjistit vaše telefonní číslo.\n┃ > K tomu dochází, pokud máte aktivní *uživatelské jméno* WhatsApp.\n┃ > Proto nemohu zjistit vaše číslo pro propojení.\n\nZadejte telefonní číslo s předvolbou země takto:\n`{{example}}`",
   "socketCodePhoneMissing": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐔𝐍𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄\n╰━━━━━━━━━━━━⬣\n┃ > Nemohl jsem automaticky získat vaše číslo. Zadejte jej s kódem země. Příklad: {{example}}",
   "socketCodeInstructions": "╭〔 📲 NÁVOD 〕⬣\n┃ 1. Otevřete obrazovku chatů\n┃ 2. Klepněte na tlačítko `⋮`\n┃ 3. Přejděte na `Linked devices`\n┃ 4. Klepněte na `Link a device`\n┃ 5. Klepněte na `Link with phone number`\n┃ 6. Počkejte a potvrďte připojení\n╰━━━━━━━━━━━━⬣",
   "socketCodePreparing": "╭〔 ⚡ PŘÍPRAVA 〕⬣\n┃ Ahoj @{{tagUser}}\n┃ Obdržíte\n┃ párovací kód brzy\n╰━━━━━━━━━━━━⬣",
@@ -1419,5 +1419,6 @@
   "groupWelcomeVerifyError": "✖ Uloženou uvítací zprávu se nepodařilo ověřit.",
   "groupWelcomeSaveError": "✖ Uvítací zprávu se nepodařilo uložit: {{error}}",
   "groupWelcomeRenderError": "✖ Náhled uvítací zprávy se nepodařilo zobrazit: {{error}}",
-  "profileUnknownAge": "Neuvedeno"
+  "profileUnknownAge": "Neuvedeno",
+  "cmd_registered_users_count": "Registrovaní uživatelé: "
 }

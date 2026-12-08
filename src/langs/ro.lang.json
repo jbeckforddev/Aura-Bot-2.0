@@ -19,7 +19,7 @@
   "subbotOnline": "╭〔 AURA REED〕⬣\n┃ ✅SUB-BOT ONLINE\n╰━━━━━━━━━━━━⬣\n┃ > Sub-bot-ul este online și conectat la WhatsApp.\n┃ > Pentru a-l deconecta, tastați `{{prefix}}logout`\n┃ > pentru a închide sesiunea sub-bot.",
   "notEnoughCoins": "╭〔 ⚠️ AURA REED 〕⬣\n┃ 💸 NU SUFACE ECHILIBRUL\n╰━━━━━━━━━━━━⬣\n┃ > Nu ai suficient {{currencyName}}\n┃ > pentru a descărca {{typeMedia}}.\n┃ > Ai nevoie de cel puțin\n┃ > *{{requiredAmount}}*\n┃ > pentru a descărca {{typeMedia}}.\n\n┃ > Ai *{{userBalance}}*\n┃ > în portofel. Depuneți sau câștigați\n┃ > mai multe {{currencyName}} de descărcat\n┃ > mai multe {{typeMedia}}.\n\n╰━━〔 AURA ECONOMY 〕━━⬣\n",
   "pluginsOff": "╭〔 ⚠️ SISTEM DE PRISE 〕⬣\n┃ COMENZI DEZACTIVATE\n╰━━━━━━━━━━━━⬣\n\n┃ > Comenzile {{pluginCategory}}\n┃ > sunt dezactivate în acest grup.\n┣━━━━━━━━━━━━⬣\n┃ > Un administrator de grup poate\n┃ > activați-le cu\n┃ > `{{prefix}}enable {{pluginCategoryPlain}}`\n\n╰〔 ⚡ ALERTĂ DE SISTEM 〕⬣",
-  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > ID-ul dvs. este @lid. Introduceți manual numărul dvs. WhatsApp, inclusiv codul țării. Exemplu: {{example}}",
+  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Nu am putut detecta automat numărul tău de telefon.\n┃ > Acest lucru se întâmplă dacă ai activat un *nume de utilizator* WhatsApp.\n┃ > Prin urmare, nu pot identifica numărul pentru conectare.\n\nIntrodu numărul de telefon cu prefixul țării astfel:\n`{{example}}`",
   "socketCodePhoneMissing": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐔𝐍𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄\n╰━━━━━━━━━━━━⬣\n┃ > Nu am putut obține numărul dvs. automat. Introduceți-l cu codul de țară. Exemplu: {{example}}",
   "socketCodeInstructions": "╭〔 📲 INSTRUCȚIUNI 〕⬣\n┃ 1. Deschideți ecranul de chat\n┃ 2. Atingeți butonul `⋮`\n┃ 3. Accesați `Linked devices`\n┃ 4. Atingeți `Link a device`\n┃ 5. Atingeți `Link with phone number`\n┃ 6. Așteptați și confirmați conexiunea\n╰━━━━━━━━━━━━⬣",
   "socketCodePreparing": "╭〔 ⚡ PREGĂTIREA 〕⬣\n┃ Bună @{{tagUser}}\n┃ Vei primi\n┃ cod de asociere în scurt timp\n╰━━━━━━━━━━━━⬣",
@@ -1419,5 +1419,6 @@
   "groupWelcomeVerifyError": "✖ Mesajul de bun venit salvat nu a putut fi verificat.",
   "groupWelcomeSaveError": "✖ Nu s-a putut salva mesajul de bun venit: {{error}}",
   "groupWelcomeRenderError": "✖ Nu s-a putut previzualiza mesajul de bun venit: {{error}}",
-  "profileUnknownAge": "Nespecificat"
+  "profileUnknownAge": "Nespecificat",
+  "cmd_registered_users_count": "Utilizatori înregistrați: "
 }

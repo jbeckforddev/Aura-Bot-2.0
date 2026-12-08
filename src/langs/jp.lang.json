@@ -19,7 +19,7 @@
   "subbotOnline": "╭〔 AURA REED 〕⬣\n┃ ✅サブボットオンライン\n╰━━━━━━━━━━━━⬣\n┃ > サブボットはオンラインで WhatsApp に接続しています。\n┃ > リンクを解除するには、「`{{prefix}}logout`」と入力します\n┃ > を押してサブボットセッションを閉じます。",
   "notEnoughCoins": "╭〔 ⚠️ AURA REED ]⬣\n┃ 💸 残高が足りません\n╰━━━━━━━━━━━━⬣\n┃ > {{currencyName}} が足りません\n┃ > {{typeMedia}} をダウンロードします。\n┃ > 少なくとも必要なもの\n┃ > *{{requiredAmount}}*\n┃ > {{typeMedia}} をダウンロードします。\n\n┃ > あなたは *{{userBalance}}* を持っています\n┃ > を財布に入れてください。入金または獲得\n┃ > さらに {{currencyName}} をダウンロードしてください\n┃ > 詳細 {{typeMedia}}。\n\n╰━━〔オーラエコノミー〕━━⬣\n",
   "pluginsOff": "╭〔 ⚠️ソケットシステム 〕⬣\n┃ コマンドが無効になっています\n╰━━━━━━━━━━━━⬣\n\n┃ > {{pluginCategory}} コマンド\n┃ > はこのグループでは無効になっています。\n━━━━━━━━━━━━⬣\n┃ > グループ管理者は次のことができます。\n┃ > で有効にします\n┃ > `{{prefix}}enable {{pluginCategoryPlain}}`\n\n╰〔 ⚡ システムアラート 〕⬣",
-  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > あなたのIDは@lidです。 WhatsApp 番号を国コードも含めて手動で入力します。例: {{example}}",
+  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > 電話番号を自動的に検出できませんでした。\n┃ > WhatsAppの*ユーザー名*を有効にしている場合に発生します。\n┃ > そのため、リンクに必要な電話番号を取得できません。\n\n国番号を含めて電話番号を入力してください：\n`{{example}}`",
   "socketCodePhoneMissing": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐔𝐍𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄\n╰━━━━━━━━━━━━⬣\n┃ > 電話番号を自動的に取得できませんでした。国番号と一緒に入力してください。例: {{example}}",
   "socketCodeInstructions": "╭〔 📲 説明書 〕⬣\n┃ 1. チャット画面を開く\n┃ 2. `⋮`ボタンをタップします\n┃ 3. `Linked devices` に移動します\n┃ 4.「`Link a device`」をタップします\n┃ 5.「`Link with phone number`」をタップします\n┃ 6. 待って接続を確認する\n╰━━━━━━━━━━━━⬣",
   "socketCodePreparing": "╭〔 ⚡ 準備中 〕⬣\n┃ こんにちは @{{tagUser}}\n┃ が届きます。\nすぐにペアリングコードを公開します\n╰━━━━━━━━━━━━⬣",
@@ -1419,5 +1419,6 @@
   "groupWelcomeVerifyError": "✖ 保存した歓迎メッセージを確認できませんでした。",
   "groupWelcomeSaveError": "✖ 歓迎メッセージを保存できませんでした：{{error}}",
   "groupWelcomeRenderError": "✖ 歓迎メッセージをプレビューできませんでした：{{error}}",
-  "profileUnknownAge": "未設定"
+  "profileUnknownAge": "未設定",
+  "cmd_registered_users_count": "登録ユーザー: "
 }

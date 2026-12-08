@@ -19,7 +19,7 @@
   "subbotOnline": "╭〔  𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ✅𝐒𝐔𝐁-𝐁𝐎𝐓 𝐎𝐍𝐋𝐈𝐍𝐄\n╰━━━━━━━━━━━━⬣\n┃ > O sub-bot está online e conectado ao WhatsApp.\n┃ > Para desconectar, digite `{{prefix}}logout`\n┃ > para encerrar a sessão do sub-bot.",
   "notEnoughCoins": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ 💸 𝐒𝐄𝐌 𝐒𝐀𝐋𝐃𝐎\n╰━━━━━━━━━━━━⬣\n┃ > Seus {{currencyName}} não são suficientes\n┃ > para baixar {{typeMedia}}.\n┃ > Você precisa de pelo menos\n┃ > *{{requiredAmount}}*\n┃ > para baixar {{typeMedia}}.\n\n┃ > Você tem *{{userBalance}}*\n┃ > na sua carteira. Deposite ou ganhe\n┃ > mais {{currencyName}} para baixar\n┃ > mais {{typeMedia}}.\n\n╰━━〔 𝐀𝐔𝐑𝐀 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕━━⬣\n",
   "pluginsOff": "╭〔 ⚠️ 𝐒𝐎𝐂𝐊𝐄𝐓 𝐒𝐘𝐒𝐓𝐄𝐌 〕⬣\n┃ 𝐂𝐎𝐌𝐀𝐍𝐃𝐎𝐒 𝐃𝐄𝐒𝐀𝐓𝐈𝐕𝐀𝐃𝐎𝐒\n╰━━━━━━━━━━━━⬣\n\n┃ > Os comandos de {{pluginCategory}}\n┃ > estão desativados neste grupo.\n┣━━━━━━━━━━━━⬣\n┃ > Um administrador do grupo\n┃ > pode ativá-los com\n┃ > `{{prefix}}enable {{pluginCategoryPlain}}`\n\n╰〔 ⚡ 𝐒𝐘𝐒𝐓𝐄𝐌 𝐀𝐋𝐄𝐑𝐓 〕⬣",
-  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Seu identificador é @lid. Insira manualmente o número do WhatsApp com o código do país. Exemplo: {{example}}",
+  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Não consegui detectar seu número automaticamente.\n┃ > Isso acontece se você tiver um *nome de usuário* do WhatsApp ativado.\n┃ > Por isso, não consigo identificar seu número para vinculação.\n\nDigite seu número com o código do país assim:\n`{{example}}`",
   "socketCodePhoneMissing": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐔𝐍𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄\n╰━━━━━━━━━━━━⬣\n┃ > Não foi possível obter seu número automaticamente. Insira com o código do país. Exemplo: {{example}}",
   "socketCodeInstructions": "╭〔 📲 𝐈𝐍𝐒𝐓𝐑𝐔ÇÕ𝐄𝐒 〕⬣\n┃ 1. Vá para a tela de conversas\n┃ 2. Toque no botão `⋮`\n┃ 3. Acesse `Aparelhos conectados`\n┃ 4. Toque em `Conectar um aparelho`\n┃ 5. Toque em `Conectar com número de telefone`\n┃ 6. Aguarde e confirme a conexão\n╰━━━━━━━━━━━━⬣",
   "socketCodePreparing": "╭〔 ⚡ 𝐏𝐑𝐄𝐏𝐀𝐑𝐀𝐍𝐃𝐎 〕⬣\n┃ Olá @{{tagUser}}\n┃ Você receberá o código\n┃ de pareamento em breve\n╰━━━━━━━━━━━━⬣",
@@ -1419,5 +1419,6 @@
   "groupWelcomeVerifyError": "✖ Não foi possível verificar a mensagem de boas-vindas salva.",
   "groupWelcomeSaveError": "✖ Não foi possível salvar a mensagem de boas-vindas: {{error}}",
   "groupWelcomeRenderError": "✖ Não foi possível visualizar a mensagem de boas-vindas: {{error}}",
-  "profileUnknownAge": "Não informado"
+  "profileUnknownAge": "Não informado",
+  "cmd_registered_users_count": "Usuários registrados: "
 }

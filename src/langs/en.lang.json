@@ -21,7 +21,7 @@
   "subbotOnline": "╭〔  𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ✅𝐒𝐔𝐁-𝐁𝐎𝐓 𝐎𝐍𝐋𝐈𝐍𝐄\n╰━━━━━━━━━━━━⬣\n┃ > The sub-bot is online and connected to WhatsApp.\n┃ > To unlink it, type `{{prefix}}logout`\n┃ > to close the sub-bot session.",
   "notEnoughCoins": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ 💸 𝐍𝐎𝐓 𝐄𝐍𝐎𝐔𝐆𝐇 𝐁𝐀𝐋𝐀𝐍𝐂𝐄\n╰━━━━━━━━━━━━⬣\n┃ > You don't have enough {{currencyName}}\n┃ > to download {{typeMedia}}.\n┃ > You need at least\n┃ > *{{requiredAmount}}*\n┃ > to download {{typeMedia}}.\n\n┃ > You have *{{userBalance}}*\n┃ > in your wallet. Deposit or earn\n┃ > more {{currencyName}} to download\n┃ > more {{typeMedia}}.\n\n╰━━〔 𝐀𝐔𝐑𝐀 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕━━⬣\n",
   "pluginsOff": "╭〔 ⚠️ 𝐒𝐎𝐂𝐊𝐄𝐓 𝐒𝐘𝐒𝐓𝐄𝐌 〕⬣\n┃ 𝐂𝐎𝐌𝐌𝐀𝐍𝐃𝐒 𝐃𝐈𝐒𝐀𝐁𝐋𝐄𝐃\n╰━━━━━━━━━━━━⬣\n\n┃ > The {{pluginCategory}} commands\n┃ > are disabled in this group.\n┣━━━━━━━━━━━━⬣\n┃ > A group administrator can\n┃ > enable them with\n┃ > `{{prefix}}enable {{pluginCategoryPlain}}`\n\n╰〔 ⚡ 𝐒𝐘𝐒𝐓𝐄𝐌 𝐀𝐋𝐄𝐑𝐓 〕⬣",
-  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Your ID is @lid. Enter your WhatsApp number manually, including the country code. Example: {{example}}",
+  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > I could not detect your phone number automatically.\n┃ > This happens if you have a WhatsApp *username* enabled.\n┃ > Therefore, I cannot determine your phone number for linking.\n\nEnter your phone number with the country code like this:\n`{{example}}`",
   "premiumTokenCodeUsage": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐑𝐄𝐌𝐈𝐔𝐌 𝐓𝐎𝐊𝐄𝐍 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Use a valid token. Example: {{example}}",
   "premiumTokenQrUsage": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐑𝐄𝐌𝐈𝐔𝐌 𝐓𝐎𝐊𝐄𝐍 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Use a valid token. Example: {{example}}",
   "premiumTokenLinkError": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐋𝐈𝐍𝐊 𝐄𝐑𝐑𝐎𝐑\n╰━━━━━━━━━━━━⬣\n┃ > Could not start Prem-Bot: {{error}}",
@@ -1419,5 +1419,6 @@
   "groupWelcomeVerifyError": "✖ The saved welcome message could not be verified.",
   "groupWelcomeSaveError": "✖ Could not save the welcome message: {{error}}",
   "groupWelcomeRenderError": "✖ Could not preview the welcome message: {{error}}",
-  "profileUnknownAge": "Not specified"
+  "profileUnknownAge": "Not specified",
+  "cmd_registered_users_count": "Registered users: "
 }

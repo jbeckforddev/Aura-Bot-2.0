@@ -19,7 +19,7 @@
   "subbotOnline": "╭〔 AURA REED〕⬣\n┃ ✅SUB-BOT ONLINE\n╰━━━━━━━━━━━━⬣\n┃ > Underboten är online och ansluten till WhatsApp.\n┃ > För att ta bort länken, skriv `{{prefix}}logout`\n┃ > för att stänga sub-bot-sessionen.",
   "notEnoughCoins": "╭〔 ⚠️ AURA REED 〕⬣\n┃ 💸 INTE TILLRÄCKLIG BALANS\n╰━━━━━━━━━━━━⬣\n┃ > Du har inte tillräckligt med {{currencyName}}\n┃ > för att ladda ner {{typeMedia}}.\n┃ > Du behöver minst\n┃ > *{{requiredAmount}}*\n┃ > för att ladda ner {{typeMedia}}.\n\n┃ > Du har *{{userBalance}}*\n┃ > i din plånbok. Sätt in eller tjäna\n┃ > mer {{currencyName}} att ladda ner\n┃ > mer {{typeMedia}}.\n\n╰━━〔 AURA ECONOMY 〕━━⬣\n",
   "pluginsOff": "╭〔 ⚠️ SOCKET SYSTEM 〕⬣\n┃ KOMMANDO INAKTIVERADE\n╰━━━━━━━━━━━━⬣\n\n┃ > {{pluginCategory}}-kommandona\n┃ > är inaktiverade i denna grupp.\n┣━━━━━━━━━━━━⬣\n┃ > En gruppadministratör kan\n┃ > aktivera dem med\n┃ > `{{prefix}}enable {{pluginCategoryPlain}}`\n\n╰〔 ⚡ SYSTEM ALERT 〕⬣",
-  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Ditt ID är @lid. Ange ditt WhatsApp-nummer manuellt, inklusive landskoden. Exempel: {{example}}",
+  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Jag kunde inte identifiera ditt telefonnummer automatiskt.\n┃ > Detta händer om du har aktiverat ett WhatsApp-*användarnamn*.\n┃ > Därför kan jag inte identifiera numret för länkning.\n\nAnge ditt telefonnummer med landskod så här:\n`{{example}}`",
   "socketCodePhoneMissing": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐔𝐍𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄\n╰━━━━━━━━━━━━⬣\n┃ > Jag kunde inte få ditt nummer automatiskt. Ange den med landskoden. Exempel: {{example}}",
   "socketCodeInstructions": "╭〔 📲 INSTRUKTIONER 〕⬣\n┃ 1. Öppna din chattskärm\n┃ 2. Tryck på knappen `⋮`\n┃ 3. Gå till `Linked devices`\n┃ 4. Tryck på `Link a device`\n┃ 5. Tryck på `Link with phone number`\n┃ 6. Vänta och bekräfta anslutningen\n╰━━━━━━━━━━━━⬣",
   "socketCodePreparing": "╭〔 ⚡ FÖRBEREDELSER 〕⬣\n┃ Hej @{{tagUser}}\n┃ Du kommer att få\n┃ parningskod inom kort\n╰━━━━━━━━━━━━⬣",
@@ -1419,5 +1419,6 @@
   "groupWelcomeVerifyError": "✖ Det sparade välkomstmeddelandet kunde inte verifieras.",
   "groupWelcomeSaveError": "✖ Det gick inte att spara välkomstmeddelandet: {{error}}",
   "groupWelcomeRenderError": "✖ Det gick inte att förhandsvisa välkomstmeddelandet: {{error}}",
-  "profileUnknownAge": "Inte angivet"
+  "profileUnknownAge": "Inte angivet",
+  "cmd_registered_users_count": "Registrerade användare: "
 }

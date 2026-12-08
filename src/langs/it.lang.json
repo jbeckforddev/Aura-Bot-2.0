@@ -19,7 +19,7 @@
   "subbotOnline": "╭〔 AURA REED〕⬣\n┃ ✅SUB-BOT ONLINE\n╰━━━━━━━━━━━━⬣\n┃ > Il sub-bot è online e connesso a WhatsApp.\n┃ > Per scollegarlo, digita `{{prefix}}logout`\n┃ > per chiudere la sessione del sub-bot.",
   "notEnoughCoins": "╭〔 ⚠️ AURA REED 〕⬣\n┃ 💸L'EQUILIBRIO NON BASTA\n╰━━━━━━━━━━━━⬣\n┃ > Non ne hai abbastanza {{currencyName}}\n┃ > per scaricare {{typeMedia}}.\n┃ > Ti serve almeno\n┃ > *{{requiredAmount}}*\n┃ > per scaricare {{typeMedia}}.\n\n┃ > Hai *{{userBalance}}*\n┃ > nel tuo portafoglio. Deposita o guadagna\n┃ > altri {{currencyName}} da scaricare\n┃ > altro {{typeMedia}}.\n\n╰━━〔AURA ECONOMIA 〕━━⬣\n",
   "pluginsOff": "╭〔 ⚠️ SISTEMA PRESA 〕⬣\n┃ COMANDI DISABILITATI\n╰━━━━━━━━━━━━⬣\n\n┃ > I comandi {{pluginCategory}}\n┃ > sono disabilitati in questo gruppo.\n┣━━━━━━━━━━━━⬣\n┃ > Un amministratore di gruppo può\n┃ > abilitali con\n┃ > `{{prefix}}enable {{pluginCategoryPlain}}`\n\n╰〔 ⚡ AVVISO DI SISTEMA 〕⬣",
-  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Il tuo ID è @lid. Inserisci manualmente il tuo numero WhatsApp, incluso il prefisso internazionale. Esempio: {{example}}",
+  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Non sono riuscito a rilevare automaticamente il tuo numero.\n┃ > Questo accade se hai attivato un *nome utente* WhatsApp.\n┃ > Pertanto non posso identificare il numero per il collegamento.\n\nInserisci il tuo numero con il prefisso internazionale così:\n`{{example}}`",
   "socketCodePhoneMissing": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐔𝐍𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄\n╰━━━━━━━━━━━━⬣\n┃ > Non sono riuscito a ottenere il tuo numero automaticamente. Inseriscilo con il codice del paese. Esempio: {{example}}",
   "socketCodeInstructions": "╭〔 📲 ISTRUZIONI 〕⬣\n┃ 1. Apri la schermata delle chat\n┃ 2. Tocca il pulsante `⋮`\n┃ 3. Vai a `Linked devices`\n┃ 4. Tocca `Link a device`\n┃ 5. Tocca `Link with phone number`\n┃ 6. Attendere e confermare la connessione\n╰━━━━━━━━━━━━⬣",
   "socketCodePreparing": "╭〔 ⚡ PREPARAZIONE 〕⬣\n┃ Ciao @{{tagUser}}\n┃ Riceverai il\n┃ codice di abbinamento a breve\n╰━━━━━━━━━━━━⬣",
@@ -1419,5 +1419,6 @@
   "groupWelcomeVerifyError": "✖ Impossibile verificare il messaggio di benvenuto salvato.",
   "groupWelcomeSaveError": "✖ Impossibile salvare il messaggio di benvenuto: {{error}}",
   "groupWelcomeRenderError": "✖ Impossibile visualizzare l’anteprima del messaggio di benvenuto: {{error}}",
-  "profileUnknownAge": "Non specificato"
+  "profileUnknownAge": "Non specificato",
+  "cmd_registered_users_count": "Utenti registrati: "
 }

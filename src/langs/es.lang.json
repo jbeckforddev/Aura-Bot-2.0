@@ -21,7 +21,7 @@
   "subbotOnline": "╭〔  𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ✅𝐒𝐔𝐁-𝐁𝐎𝐓 𝐄𝐍 𝐋Í𝐍𝐄𝐀\n╰━━━━━━━━━━━━⬣\n┃ > El sub-bot ya está en línea y conectado a WhatsApp.\n┃ > Cuando quieras desvincular, escribe `{{prefix}}logout`\n┃ > para cerrar la sesión del sub-bot.",
   "notEnoughCoins": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ 💸 𝐒𝐈𝐍 𝐒𝐀𝐋𝐃𝐎\n╰━━━━━━━━━━━━⬣\n┃ > Tus {{currencyName}} no alcanzan\n┃ > para descargar {{typeMedia}}.\n┃ > Debes tener al menos\n┃ > *{{requiredAmount}}*\n┃ > para descargas de {{typeMedia}}.\n\n┃ > Tienes *{{userBalance}}*\n┃ > en la cartera, debes\n┃ > retirar o farmear más.\n┃ > {{currencyName}} para descargar\n┃ > más {{typeMedia}}\n\n╰━━〔 𝐀𝐔𝐑𝐀 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕━━⬣\n",
   "pluginsOff": "╭〔 ⚠️ 𝐒𝐎𝐂𝐊𝐄𝐓 𝐒𝐘𝐒𝐓𝐄𝐌 〕⬣\n┃ 𝐂𝐎𝐌𝐀𝐍𝐃𝐎𝐒 𝐃𝐄𝐒𝐀𝐂𝐓𝐈𝐕𝐀𝐃𝐎𝐒\n╰━━━━━━━━━━━━⬣\n\n┃ > Los comandos {{pluginCategory}}\n┃ > están desactivados en este grupo.\n┣━━━━━━━━━━━━⬣\n┃ > Un administrador del\n┃ > grupo puede activarlos con\n┃ > `{{prefix}}enable {{pluginCategoryPlain}}`\n\n╰〔 ⚡ 𝐒𝐘𝐒𝐓𝐄𝐌 𝐀𝐋𝐄𝐑𝐓 〕⬣",
-  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Tu identificador es @lid. Indica manualmente el número de WhatsApp con código de país. Ejemplo: {{example}}",
+  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > No pude detectar tu número automáticamente.\n┃ > Esto pasa si tienes activado un *nombre de usuario* de WhatsApp\n┃ > Por ende no me permite saber cuál es tu número de teléfono para vincular\n\nEscribe tu número con código de país así:\n`{{example}}`",
   "premiumTokenCodeUsage": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐑𝐄𝐌𝐈𝐔𝐌 𝐓𝐎𝐊𝐄𝐍 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Usa un token válido. Ejemplo: {{example}}",
   "premiumTokenQrUsage": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐑𝐄𝐌𝐈𝐔𝐌 𝐓𝐎𝐊𝐄𝐍 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Usa un token válido. Ejemplo: {{example}}",
   "socketDescriptionCodePremium": "Vincula un Prem-Bot mediante código y token.",
@@ -1419,5 +1419,6 @@
   "groupWelcomeVerifyError": "✖ La bienvenida no se pudo verificar tras guardarse.",
   "groupWelcomeSaveError": "✖ No se pudo guardar la bienvenida: {{error}}",
   "groupWelcomeRenderError": "✖ No se pudo previsualizar la bienvenida: {{error}}",
-  "profileUnknownAge": "No definida"
+  "profileUnknownAge": "No definida",
+  "cmd_registered_users_count": "Registros: "
 }

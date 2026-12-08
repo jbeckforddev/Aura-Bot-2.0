@@ -19,7 +19,7 @@
   "subbotOnline": "╭〔 AURA REED〕⬣\n┃ ✅SUB-BOT ONLINE\n╰━━━━━━━━━━━━⬣\n┃ > Az albot online állapotban van, és csatlakozik a WhatsApphoz.\n┃ > A leválasztáshoz írja be a következőt: `{{prefix}}logout`\n┃ > az albot munkamenet bezárásához.",
   "notEnoughCoins": "╭〔 ⚠️ AURA REED 〕⬣\n┃ 💸 NEM ELÉG EGYENSÚLY\n╰━━━━━━━━━━━━⬣\n┃ > Nincs elég {{currencyName}}\n┃ > a {{typeMedia}} letöltéséhez.\n┃ > Legalább\n┃ > *{{requiredAmount}}*\n┃ > a {{typeMedia}} letöltéséhez.\n\n┃ > Önnek van *{{userBalance}}*\n┃ > a pénztárcájában. Fizessen be vagy keressen\n┃ > további letölthető {{currencyName}}\n┃ > további {{typeMedia}}.\n\n╰━━〔 AURA GAZDASÁG 〕━━⬣\n",
   "pluginsOff": "╭〔 ⚠️ ALJZATRENDSZER 〕⬣\n┃ PARANCSOK LETILTVA\n╰━━━━━━━━━━━━⬣\n\n┃ > A {{pluginCategory}} parancsok\n┃ > le vannak tiltva ebben a csoportban.\n┣━━━━━━━━━━━━⬣\n┃ > A csoportadminisztrátor megteheti\n┃ > engedélyezze őket\n┃ > `{{prefix}}enable {{pluginCategoryPlain}}`\n\n╰〔 ⚡ RENDSZER FIGYELMEZTETÉS 〕⬣",
-  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Az Ön azonosítója @lid. Írja be kézzel a WhatsApp számát az országkóddal együtt. Példa: {{example}}",
+  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Nem sikerült automatikusan felismernem a telefonszámodat.\n┃ > Ez akkor történik, ha WhatsApp-*felhasználónevet* aktiváltál.\n┃ > Ezért nem tudom megállapítani a kapcsoláshoz szükséges számodat.\n\nAdd meg a telefonszámodat az országkóddal együtt:\n`{{example}}`",
   "socketCodePhoneMissing": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐔𝐍𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄\n╰━━━━━━━━━━━━⬣\n┃ > Nem tudtam automatikusan lekérni a telefonszámát. Írja be az ország kódjával. Példa: {{example}}",
   "socketCodeInstructions": "╭〔 📲 UTASÍTÁSOK 〕⬣\n┃ 1. Nyissa meg a csevegési képernyőt\n┃ 2. Érintse meg a `⋮` gombot\n┃ 3. Nyissa meg a következőt: `Linked devices`\n┃ 4. Érintse meg a `Link a device`\n┃ 5. Érintse meg a következőt: `Link with phone number`\n┃ 6. Várjon, és erősítse meg a csatlakozást\n╰━━━━━━━━━━━━⬣",
   "socketCodePreparing": "╭〔 ⚡ ELŐKÉSZÍTÉS 〕⬣\n┃ Szia @{{tagUser}}\n┃ Megkapod a\n┃ párosítási kód hamarosan\n╰━━━━━━━━━━━━⬣",
@@ -1419,5 +1419,6 @@
   "groupWelcomeVerifyError": "✖ A mentett üdvözlőüzenet nem ellenőrizhető.",
   "groupWelcomeSaveError": "✖ Nem sikerült menteni az üdvözlőüzenetet: {{error}}",
   "groupWelcomeRenderError": "✖ Nem sikerült megjeleníteni az üdvözlőüzenet előnézetét: {{error}}",
-  "profileUnknownAge": "Nincs megadva"
+  "profileUnknownAge": "Nincs megadva",
+  "cmd_registered_users_count": "Regisztrált felhasználók: "
 }

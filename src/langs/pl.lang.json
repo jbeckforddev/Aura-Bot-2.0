@@ -19,7 +19,7 @@
   "subbotOnline": "╭〔 AURA REED〕⬣\n┃ ✅SUB-BOT ONLINE\n╰━━━━━━━━━━━━⬣\n┃ > Sub-bot jest online i połączony z WhatsApp.\n┃ > Aby go odłączyć, wpisz `{{prefix}}logout`\n┃ >, aby zamknąć sesję sub-bota.",
   "notEnoughCoins": "╭〔 ⚠️ AURA REED 〕⬣\n┃ 💸 ZA MAŁO RÓWNOWAGI\n╰━━━━━━━━━━━━⬣\n┃ > Nie masz wystarczająco dużo {{currencyName}}\n┃ > aby pobrać {{typeMedia}}.\n┃ > Potrzebujesz przynajmniej\n┃ > *{{requiredAmount}}*\n┃ > aby pobrać {{typeMedia}}.\n\n┃ > Masz *{{userBalance}}*\n┃ > w Twoim portfelu. Wpłacaj lub zarabiaj\n┃ > więcej {{currencyName}} do pobrania\n┃ > więcej {{typeMedia}}.\n\n╰━━〔 EKONOMIKA AURY 〕━━⬣\n",
   "pluginsOff": "╭〔 ⚠️ SYSTEM GNIAZD 〕⬣\n┃ POLECENIA WYŁĄCZONE\n╰━━━━━━━━━━━━⬣\n\n┃ > Polecenia {{pluginCategory}}\n┃ > są wyłączone w tej grupie.\n┣━━━━━━━━━━━━⬣\n┃ > Administrator grupy może\n┃ > włącz je za pomocą\n┃ > `{{prefix}}enable {{pluginCategoryPlain}}`\n\n╰〔 ⚡ ALERT SYSTEMOWY 〕⬣",
-  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Twój identyfikator to @lid. Wprowadź ręcznie swój numer WhatsApp, łącznie z kodem kraju. Przykład: {{example}}",
+  "socketCodeLidPhone": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐑𝐄𝐐𝐔𝐈𝐑𝐄𝐃\n╰━━━━━━━━━━━━⬣\n┃ > Nie udało mi się automatycznie wykryć twojego numeru.\n┃ > Dzieje się tak, gdy masz aktywną *nazwę użytkownika* WhatsApp.\n┃ > Dlatego nie mogę ustalić numeru potrzebnego do połączenia.\n\nWpisz numer telefonu wraz z kodem kraju:\n`{{example}}`",
   "socketCodePhoneMissing": "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃〕⬣\n┃ ❌ 𝐏𝐇𝐎𝐍𝐄 𝐍𝐔𝐌𝐁𝐄𝐑 𝐔𝐍𝐀𝐕𝐀𝐈𝐋𝐀𝐁𝐋𝐄\n╰━━━━━━━━━━━━⬣\n┃ > Nie udało mi się automatycznie uzyskać Twojego numeru. Wprowadź go wraz z kodem kraju. Przykład: {{example}}",
   "socketCodeInstructions": "╭〔 📲 INSTRUKCJE 〕⬣\n┃ 1. Otwórz ekran czatów\n┃ 2. Naciśnij przycisk `⋮`\n┃ 3. Przejdź do `Linked devices`\n┃ 4. Kliknij `Link a device`\n┃ 5. Kliknij `Link with phone number`\n┃ 6. Poczekaj i potwierdź połączenie\n╰━━━━━━━━━━━━⬣",
   "socketCodePreparing": "╭〔 ⚡ PRZYGOTOWANIE 〕⬣\n┃ Cześć @{{tagUser}}\n┃ Otrzymasz\n┃ kod parowania wkrótce\n╰━━━━━━━━━━━━⬣",
@@ -1419,5 +1419,6 @@
   "groupWelcomeVerifyError": "✖ Nie udało się zweryfikować zapisanego powitania.",
   "groupWelcomeSaveError": "✖ Nie udało się zapisać powitania: {{error}}",
   "groupWelcomeRenderError": "✖ Nie udało się wyświetlić podglądu powitania: {{error}}",
-  "profileUnknownAge": "Nie podano"
+  "profileUnknownAge": "Nie podano",
+  "cmd_registered_users_count": "Zarejestrowani użytkownicy: "
 }
