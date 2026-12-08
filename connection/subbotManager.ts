@@ -1,7 +1,6 @@
 import makeWASocket, {
   Browsers,
   DisconnectReason,
-  fetchLatestWaWebVersion,
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
   useSQLiteAuthState,
@@ -75,8 +74,6 @@ const STARTUP_CONCURRENCY = Math.min(6, Math.max(3, Math.floor(CPU_THREADS / 2))
 const STARTUP_STAGGER_MS = 500;
 const WORKER_STEP_DELAY_MS = 350;
 const PAIRING_CODE_REQUEST_DELAY_MS = 2500;
-const WA_WEB_VERSION_TIMEOUT_MS = 8000;
-const WA_WEB_VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_RECONNECT_ATTEMPTS = 6;
 const CLOCK_SKEW_TOLERANCE_SEC = 5;
 const SESSION_ROOT = globalThis.subBotSession ?? "./sessions/subs";
@@ -176,9 +173,6 @@ export function runWithReconnectSlot<T>(task: () => Promise<T>): Promise<T> {
   });
 }
 
-let waWebVersionPromise: Promise<[number, number, number]> | undefined;
-let waWebVersionExpiresAt = 0;
-
 function createBoundedCacheStore(max: number, ttl: number) {
   const cache = new LRUCache<string, any>({ max, ttl });
   return {
@@ -193,38 +187,6 @@ function createBoundedCacheStore(max: number, ttl: number) {
       cache.clear();
     },
   };
-}
-
-function getSubBotWebVersion(): Promise<[number, number, number]> {
-  if (!waWebVersionPromise || Date.now() >= waWebVersionExpiresAt) {
-    waWebVersionExpiresAt = Date.now() + WA_WEB_VERSION_CACHE_TTL_MS;
-    let timeout: NodeJS.Timeout;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeout = setTimeout(
-        () =>
-          reject(
-            new Error(
-              `La consulta de versión de WhatsApp Web superó ${WA_WEB_VERSION_TIMEOUT_MS} ms.`,
-            ),
-          ),
-        WA_WEB_VERSION_TIMEOUT_MS,
-      );
-      timeout.unref?.();
-    });
-    waWebVersionPromise = Promise.race([
-      fetchLatestWaWebVersion().then(
-        ({ version }) => version as [number, number, number],
-      ),
-      timeoutPromise,
-    ])
-      .finally(() => clearTimeout(timeout))
-      .catch((error) => {
-        waWebVersionPromise = undefined;
-        waWebVersionExpiresAt = 0;
-        throw error;
-      });
-  }
-  return waWebVersionPromise;
 }
 
 function clearReconnectTimer(sessionName: string) {
@@ -442,13 +404,6 @@ async function connectSubBot(
     return null;
   }
 
-  let version: [number, number, number] | undefined;
-  try {
-    version = await getSubBotWebVersion();
-  } catch {
-    logInfo(`Se usará la versión interna de Baileys para ${sessionName}.`, "warn");
-  }
-
   const signalKeyCache = createBoundedCacheStore(6_000, 15 * 60 * 1000);
   const msgRetryCounterCache = createBoundedCacheStore(1_500, 5 * 60 * 1000);
   const userDevicesCache = createBoundedCacheStore(5_000, 15 * 60 * 1000);
@@ -456,7 +411,6 @@ async function connectSubBot(
   let socket: ExtendedWASocket;
   try {
     socket = makeWASocket({
-      version: version || [2, 3000, 1042466098],
       auth: {
         creds: state.creds,
         keys: makeCacheableSignalKeyStore(state.keys, subBotLogger, signalKeyCache),

@@ -1,7 +1,6 @@
 import makeWASocket, {
   Browsers,
   DisconnectReason,
-  fetchLatestWaWebVersion,
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
   useSQLiteAuthState,
@@ -70,12 +69,7 @@ const recentMessages = new LRUCache<string, proto.IMessage>({
   ttl: 15 * 60 * 1000,
 });
 const PAIRING_CODE_REQUEST_DELAY_MS = 3000;
-const WA_WEB_VERSION_TIMEOUT_MS = 8000;
-const WA_WEB_VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_RECONNECT_ATTEMPTS = 6;
-
-let waWebVersionPromise: Promise<[number, number, number]> | undefined;
-let waWebVersionExpiresAt = 0;
 
 function deleteActivePremBot(
   sessionName: string,
@@ -129,37 +123,6 @@ function createBoundedCacheStore(max: number, ttl: number) {
       cache.clear();
     },
   };
-}
-
-async function getWebVersion(): Promise<[number, number, number]> {
-  if (!waWebVersionPromise || Date.now() >= waWebVersionExpiresAt) {
-    waWebVersionExpiresAt = Date.now() + WA_WEB_VERSION_CACHE_TTL_MS;
-    let timeout: NodeJS.Timeout;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeout = setTimeout(
-        () =>
-          reject(
-            new Error(
-              `La consulta de versión de WhatsApp Web superó ${WA_WEB_VERSION_TIMEOUT_MS} ms.`,
-            ),
-          ),
-        WA_WEB_VERSION_TIMEOUT_MS,
-      );
-    });
-    waWebVersionPromise = Promise.race([
-      fetchLatestWaWebVersion().then(
-        ({ version }) => version as [number, number, number],
-      ),
-      timeoutPromise,
-    ])
-      .finally(() => clearTimeout(timeout))
-      .catch((error) => {
-        waWebVersionPromise = undefined;
-        waWebVersionExpiresAt = 0;
-        throw error;
-      });
-  }
-  return waWebVersionPromise;
 }
 
 async function preparePremSession(sessionName: string): Promise<string> {
@@ -338,20 +301,12 @@ async function connectPremBotNow(
     return null;
   }
 
-  let version: [number, number, number] | undefined;
-  try {
-    version = await getWebVersion();
-  } catch (error) {
-    logInfo(`Baileys usará versión interna para ${sessionName}: ${String(error)}`, "warn");
-  }
-
   const signalCache = createBoundedCacheStore(1500, 5 * 60 * 1000);
   const retryCache = createBoundedCacheStore(500, 3 * 60 * 1000);
   const deviceCache = createBoundedCacheStore(1500, 5 * 60 * 1000);
   let socket: ExtendedWASocket;
   try {
     socket = makeWASocket({
-      version: version || [2, 3000, 1042466098],
       auth: {
         creds: state.creds,
         keys: makeCacheableSignalKeyStore(state.keys, PREM_BOT_LOGGER, signalCache),
