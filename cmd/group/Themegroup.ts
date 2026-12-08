@@ -418,7 +418,7 @@ export default {
   },
   description: "Cambia el fondo de pantalla y tema del chat sincronizado para todos.",
   category: "group",
-  adminOnly: false,
+  adminOnly: true,
   botAdmin: true,
   groupOnly: true,
 
