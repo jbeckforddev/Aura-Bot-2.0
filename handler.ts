@@ -1,3 +1,4 @@
+import { hasVideoMute, isVideoMessage } from "./core/muteVideo.mjs";
 import chalk from "chalk";
 import { LRUCache } from "lru-cache";
 import {
@@ -845,6 +846,22 @@ async function handleMessageInternal(
     }
 
     if (isGroup) {
+      // Video-only moderation, before self/private/banned command restrictions.
+      if (
+        isPrimaryGroupBot && isBotAdmin && !msg.key?.fromMe &&
+        !isBotUser && !isAdmin && !isMod && msg.key?.id &&
+        isVideoMessage(msg.message) &&
+        hasVideoMute(groupData?.videoMutedUsers ?? groupData?.data?.videoMutedUsers, [
+          msg.key?.participant, msg.participant, sender, senderLid, rawSenderLid,
+        ])
+      ) {
+        try {
+          await sock.sendMessage(from, { delete: msg.key });
+          return;
+        } catch (error) {
+          logger.warn?.("Error al eliminar video de usuario silenciado: " + String(error));
+        }
+      }
       // ── Protecciones de seguridad: se evalúan SIEMPRE antes de cualquier
       //    restricción de acceso (self, modSelf, chatBanned, etc.) para que
       //    funcionen incluso cuando el grupo está en modo self o modself. ──

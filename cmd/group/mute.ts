@@ -1,3 +1,4 @@
+import { canManageMute } from "../../core/muteVideo.mjs";
 import type { CommandContext } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { t } from "../../src/langs/index.ts";
@@ -11,6 +12,12 @@ export default {
   adminOnly: true,
   botAdmin: true,
   async run(ctx: CommandContext) {
+    // A global owner/mod role does not grant group moderation permissions.
+    if (!canManageMute(ctx)) return ctx.reply(t("cmd_value0_value1_solo_los_adminis_ea920f8c", {
+      value0: fytBold(t("cmd_aura_reed_95dcfb15")),
+      value1: fytBold(t("cmd_permiso_denegado_a479cad0")),
+      value2: fytBold(t("cmd_system_alert_780bb6b6")),
+    }));
     const { reply, react, db, from, msg, args, cmdName, groupMeta, botJid } = ctx;
 
     const isUnmute = cmdName === "unmute" || cmdName === "desilenciar";
