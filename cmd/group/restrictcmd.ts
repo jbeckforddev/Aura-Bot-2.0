@@ -28,11 +28,21 @@ export default {
       ? String(args[0]).toLowerCase()
       : "toggle";
     const rawTarget = action === "toggle" ? args[0] : args[1];
-    const target = typeof rawTarget === "string"
-      ? rawTarget.replace(/^\./, "").toLowerCase()
-      : "";
-    const current = Array.isArray(group.restrictedCommands)
-      ? group.restrictedCommands
+    const plugins = ctx.getPlugins?.();
+    const normalize = (name: string) => name.trim().replace(/^\./, "").toLowerCase();
+    const canonical = (name: string) => {
+      const normalized = normalize(name);
+      const plugin = plugins?.get(normalized);
+      const primary = Array.isArray(plugin?.name) ? plugin.name[0] : plugin?.name;
+      return typeof primary === "string" ? normalize(primary) : normalized;
+    };
+    let input = typeof rawTarget === "string" ? rawTarget.trim() : "";
+    const prefix = ctx.usedPrefix;
+    if (prefix && input.startsWith(prefix)) input = input.slice(prefix.length);
+    const target = canonical(input);
+    const stored = group.restrictedCommands ?? group.data?.restrictedCommands;
+    const current = Array.isArray(stored)
+      ? [...new Set(stored.filter((item): item is string => typeof item === "string").map(canonical).filter(Boolean))]
       : [];
     if (["list", "ls", "show"].includes(action))
       return ctx.reply({
@@ -45,6 +55,10 @@ export default {
     const enabled =
       ["on", "add"].includes(action) ||
       (action === "toggle" && !current.includes(target));
+    if (enabled && ["restrictcmd", "cmdrestrict", "blockcmd"].includes(target))
+      return ctx.reply({
+        text: t("cmd_value0_value1_uso_value2_restr_fc563950", { value0: fytBold(t("cmd_aura_reed_95dcfb15")), value1: fytBold(t("cmd_comando_invalido_438fd1c0")), value2: ctx.usedPrefix || ".", value3: fytBold(t("cmd_system_alert_780bb6b6")) }),
+      });
     ctx.db.setGroup(ctx.from, {
       restrictedCommands: enabled
         ? [...new Set([...current, target])]
