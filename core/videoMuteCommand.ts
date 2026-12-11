@@ -1,7 +1,7 @@
 import type { CommandContext } from "../types/index.d.ts";
 import { fytBold, NOT_BOT_ADMIN } from "./socketText.ts";
 import { t } from "../src/langs/index.ts";
-import { activeVideoMutes, videoMuteJid, videoMuteDuration, canManageMute } from "./muteVideo.mjs";
+import { activeVideoMutes, videoMuteJid, videoMuteDuration, expiryForVideoMute, canManageMute } from "./muteVideo.mjs";
 
 function panel(title: string, body: string): string {
   return "╭〔 🎥 " + fytBold("AURA REED") + " 〕⬣\n┃ " + fytBold(title) +
@@ -56,9 +56,9 @@ export async function runVideoMute(ctx: CommandContext, remove: boolean) {
     if (protectedTarget) return ctx.reply(panel("OBJETIVO PROTEGIDO", "┃ > No se puede restringir a administradores, moderadores, owners o al bot."));
     const durationArgs = explicit ? args.filter(a => !/^@\d+$/.test(a)) : args.slice(1);
     const duration = videoMuteDuration(durationArgs);
-    if (!duration) return ctx.reply(panel("DURACIÓN INVÁLIDA", "┃ > Usa una duración positiva, por ejemplo 10m, 2h o 1d."));
+    if (!duration) return ctx.reply(panel("DURACIÓN INVÁLIDA", "┃ > Usa permanente, 10m, 2h o 1d; sin duración es indefinido."));
     const active = stored();
-    const expires = Date.now() + duration.ms;
+    const expires = expiryForVideoMute(duration);
     for (const id of ids) active[id] = expires;
     db.setGroup(from, { videoMutedUsers: active });
     await ctx.react("🤐").catch(() => undefined);
