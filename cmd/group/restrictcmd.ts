@@ -27,9 +27,10 @@ export default {
     ].includes(String(args[0]).toLowerCase())
       ? String(args[0]).toLowerCase()
       : "toggle";
-    const target = (action === "toggle" ? args[0] : args[1] || "")
-      .replace(/^\./, "")
-      .toLowerCase();
+    const rawTarget = action === "toggle" ? args[0] : args[1];
+    const target = typeof rawTarget === "string"
+      ? rawTarget.replace(/^\./, "").toLowerCase()
+      : "";
     const current = Array.isArray(group.restrictedCommands)
       ? group.restrictedCommands
       : [];
