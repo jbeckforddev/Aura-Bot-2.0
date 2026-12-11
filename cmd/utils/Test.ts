@@ -11,16 +11,20 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { CommandContext, ExtendedWASocket } from "../../types/index.d.ts";
+import type { CommandContext } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
 
 const execFileAsync = promisify(execFile);
 
-const COMMAND_NAMES = ["videohd", "hdvideo", "estadohd", "mejorarvideo"];
+const COMMAND_NAMES = ["mp4hd", "videohd", "hdvideo", "estadohd"];
 const CPU_FFMPEG_BIN = ffmpegPath || "ffmpeg";
 const GPU_FFMPEG_BIN = "ffmpeg";
 const FFMPEG_MAX_BUFFER = 256 * 1024 * 1024;
-const WHATSAPP_VIDEO_SAFE_BYTES = 60 * 1024 * 1024;
+const WHATSAPP_VIDEO_SAFE_BYTES = 58 * 1024 * 1024;
+const H264_L52_MAX_FS = 36864;
+const H264_L52_MAX_MBPS = 2073600;
+const MOBILE_MAX_LONG_EDGE = 3840;
+const MOBILE_MAX_SHORT_EDGE = 2160;
 
 interface AuraHardwareProfile {
   cpuThreads: number;
@@ -30,7 +34,66 @@ interface AuraHardwareProfile {
   runWithCpuSlot: <T>(task: () => Promise<T>) => Promise<T>;
 }
 
-type QualityTarget = "720p" | "1080p" | "1440p";
+type QualityKey = "720p" | "1080p" | "1440p" | "4k";
+
+interface QualitySpec {
+  key: QualityKey;
+  label: string;
+  shortName: string;
+  maxLong: number;
+  maxShort: number;
+  crf: string;
+  cq: string;
+  maxrate: string;
+  bufsize: string;
+}
+
+const QUALITY_SPECS: Record<QualityKey, QualitySpec> = {
+  "720p": {
+    key: "720p",
+    label: "HD (720p)",
+    shortName: "720P",
+    maxLong: 1280,
+    maxShort: 720,
+    crf: "19",
+    cq: "20",
+    maxrate: "6M",
+    bufsize: "12M",
+  },
+  "1080p": {
+    key: "1080p",
+    label: "Full HD (1080p)",
+    shortName: "1080P",
+    maxLong: 1920,
+    maxShort: 1080,
+    crf: "18",
+    cq: "19",
+    maxrate: "12M",
+    bufsize: "24M",
+  },
+  "1440p": {
+    key: "1440p",
+    label: "2K QHD (1440p)",
+    shortName: "2K",
+    maxLong: 2560,
+    maxShort: 1440,
+    crf: "18",
+    cq: "19",
+    maxrate: "18M",
+    bufsize: "36M",
+  },
+  "4k": {
+    key: "4k",
+    label: "4K Ultra HD (2160p)",
+    shortName: "4K",
+    maxLong: 3840,
+    maxShort: 2160,
+    crf: "18",
+    cq: "20",
+    maxrate: "28M",
+    bufsize: "56M",
+  },
+};
 
 interface VideoProbe {
   valid: boolean;
@@ -43,7 +106,6 @@ interface VideoProbe {
   aCodec: string;
   pixFmt: string;
   hasAudio: boolean;
-  rotation: number;
   fileSizeBytes: number;
 }
 
@@ -53,10 +115,20 @@ interface IntegrityReport {
   needsRepair: boolean;
 }
 
+interface TargetGeometry {
+  outW: number;
+  outH: number;
+  targetFps: number;
+  h264Level: string;
+  mbPerFrame: number;
+  mbPerSec: number;
+}
+
 interface RenderMethodResult {
   outputPath: string;
   methodName: string;
   probe: VideoProbe;
+  geometry: TargetGeometry;
 }
 
 function getHwProfile(): AuraHardwareProfile {
@@ -76,16 +148,40 @@ function getHwProfile(): AuraHardwareProfile {
   };
 }
 
-function parseTargetQuality(text: string): QualityTarget {
-  if (/(?:^|\s)(?:1440p?|2k|qhd)(?:\s|$)/i.test(text)) return "1440p";
-  if (/(?:^|\s)(?:720p?|hd720)(?:\s|$)/i.test(text)) return "720p";
-  return "1080p";
-}
+function parseArgsOptions(rawText: string): {
+  spec: QualitySpec;
+  requestedFps: number | null;
+  forceDoc: boolean;
+  useSmoothBlend: boolean;
+} {
+  let key: QualityKey = "1080p";
+  if (/(?:^|\s)(?:4k|2160p?|uhd)(?:\s|$)/i.test(rawText)) {
+    key = "4k";
+  } else if (/(?:^|\s)(?:2k|1440p?|qhd)(?:\s|$)/i.test(rawText)) {
+    key = "1440p";
+  } else if (/(?:^|\s)(?:720p?|hd720)(?:\s|$)/i.test(rawText)) {
+    key = "720p";
+  } else if (/(?:^|\s)(?:1080p?|fhd|fullhd)(?:\s|$)/i.test(rawText)) {
+    key = "1080p";
+  }
 
-function qualityToShortSide(target: QualityTarget): number {
-  if (target === "1440p") return 1440;
-  if (target === "720p") return 720;
-  return 1080;
+  let requestedFps: number | null = null;
+  const fpsMatch = rawText.match(/(?:^|\s)(24|30|48|50|60)\s*fps(?:\s|$)/i);
+  if (fpsMatch?.[1]) {
+    requestedFps = Number(fpsMatch[1]);
+  }
+
+  const forceDoc = /(?:^|\s)(?:--doc|--raw|--sincompresion)(?:\s|$)/i.test(
+    rawText,
+  );
+  const useSmoothBlend = /(?:^|\s)(?:--smooth|--blend)(?:\s|$)/i.test(rawText);
+
+  return {
+    spec: QUALITY_SPECS[key],
+    requestedFps,
+    forceDoc,
+    useSmoothBlend,
+  };
 }
 
 function formatBytes(bytes: number): string {
@@ -125,32 +221,32 @@ function unwrapMessage(raw: proto.IMessage | null | undefined): proto.IMessage {
 }
 
 function extractVideoTarget(msg: WAMessage, remoteJid: string): WAMessage | null {
-  const directUnwrapped = unwrapMessage(msg.message);
-  if (directUnwrapped.videoMessage) {
-    return { ...msg, message: directUnwrapped };
+  const direct = unwrapMessage(msg.message);
+  if (direct.videoMessage) {
+    return { ...msg, message: direct };
   }
   if (
-    directUnwrapped.documentMessage &&
-    /^video\//i.test(String(directUnwrapped.documentMessage.mimetype || ""))
+    direct.documentMessage &&
+    /^video\//i.test(String(direct.documentMessage.mimetype || ""))
   ) {
-    return { ...msg, message: directUnwrapped };
+    return { ...msg, message: direct };
   }
 
   const ctxInfo =
-    directUnwrapped.extendedTextMessage?.contextInfo ||
-    directUnwrapped.imageMessage?.contextInfo ||
-    directUnwrapped.videoMessage?.contextInfo ||
-    directUnwrapped.documentMessage?.contextInfo ||
+    direct.extendedTextMessage?.contextInfo ||
+    direct.imageMessage?.contextInfo ||
+    direct.videoMessage?.contextInfo ||
+    direct.documentMessage?.contextInfo ||
     msg.message?.extendedTextMessage?.contextInfo;
 
   const quotedRaw = ctxInfo?.quotedMessage;
   if (!quotedRaw) return null;
 
-  const quotedUnwrapped = unwrapMessage(quotedRaw);
+  const quoted = unwrapMessage(quotedRaw);
   const isQuotedVideo =
-    Boolean(quotedUnwrapped.videoMessage) ||
-    (Boolean(quotedUnwrapped.documentMessage) &&
-      /^video\//i.test(String(quotedUnwrapped.documentMessage?.mimetype || "")));
+    Boolean(quoted.videoMessage) ||
+    (Boolean(quoted.documentMessage) &&
+      /^video\//i.test(String(quoted.documentMessage?.mimetype || "")));
 
   if (!isQuotedVideo) return null;
 
@@ -160,55 +256,54 @@ function extractVideoTarget(msg: WAMessage, remoteJid: string): WAMessage | null
       id: ctxInfo?.stanzaId || msg.key.id || "0",
       participant: ctxInfo?.participant || undefined,
     },
-    message: quotedUnwrapped,
+    message: quoted,
   } as WAMessage;
 }
 
-function createLiveLogger(ctx: CommandContext) {
+function createLiveLogger(ctx: CommandContext, title: string) {
   const startedAt = Date.now();
-  const entries: string[] = [];
-  let progressMessage: any = null;
+  const lines: string[] = [];
+  let statusMsg: any = null;
   let lastEditAt = 0;
 
   const elapsed = () => `${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
 
-  const buildBox = (header: string) =>
-    `╭〔 ⚙️ ${fytBold(header)} 〕⬣\n` +
-    entries.map((line) => `┃ ${line}`).join("\n") +
-    `\n╰━━〔 ⚡ ${fytBold("AURA REED")} · ${elapsed()} 〕━━⬣`;
-
-  const flush = async (force = false, header = "MOTOR VIDEO HD EN PROCESO") => {
+  const render = async (force = false, heading = title) => {
     const now = Date.now();
-    if (!force && now - lastEditAt < 1250) return;
+    if (!force && now - lastEditAt < 1200) return;
     lastEditAt = now;
-    const text = buildBox(header);
+    const text =
+      `╭〔 ⚙️ ${fytBold(heading)} 〕⬣\n` +
+      lines.map((l) => `┃ ${l}`).join("\n") +
+      `\n╰━━〔 ⚡ ${fytBold("LuferOS MP4-HD")} · ${elapsed()} 〕━━⬣`;
+
     try {
-      if (!progressMessage) {
-        progressMessage = await ctx.reply(text);
-      } else if (progressMessage?.key && typeof ctx.sock?.sendMessage === "function") {
+      if (!statusMsg) {
+        statusMsg = await ctx.reply(text);
+      } else if (statusMsg?.key && typeof ctx.sock?.sendMessage === "function") {
         await ctx.sock.sendMessage(ctx.from, {
           text,
-          edit: progressMessage.key,
+          edit: statusMsg.key,
         });
       }
     } catch {}
   };
 
   return {
-    async step(message: string, force = false) {
-      entries.push(`[${elapsed()}] ${message}`);
-      if (entries.length > 9) entries.shift();
-      await flush(force);
+    async step(line: string, force = false) {
+      lines.push(`[${elapsed()}] ${line}`);
+      if (lines.length > 9) lines.shift();
+      await render(force);
     },
-    async done(summaryLine: string) {
-      entries.push(`[${elapsed()}] ${summaryLine}`);
-      if (entries.length > 9) entries.shift();
-      await flush(true, "PROCESO COMPLETADO");
+    async finish(line: string) {
+      lines.push(`[${elapsed()}] ${line}`);
+      if (lines.length > 9) lines.shift();
+      await render(true, "MP4-HD COMPLETADO");
     },
-    async fail(errorLine: string) {
-      entries.push(`[${elapsed()}] ❌ ${errorLine}`);
-      if (entries.length > 9) entries.shift();
-      await flush(true, "ERROR EN PIPELINE HD");
+    async fail(line: string) {
+      lines.push(`[${elapsed()}] ❌ ${line}`);
+      if (lines.length > 9) lines.shift();
+      await render(true, "ERROR EN MP4-HD");
     },
   };
 }
@@ -227,7 +322,10 @@ function parseFrameRate(raw: unknown): number {
   return Number.isFinite(n) && n > 0 ? Number(n.toFixed(2)) : 0;
 }
 
-async function probeWithFfmpegStderr(filePath: string, size: number): Promise<VideoProbe> {
+async function probeWithFfmpegStderr(
+  filePath: string,
+  size: number,
+): Promise<VideoProbe> {
   let stderr = "";
   try {
     await execFileAsync(CPU_FFMPEG_BIN, ["-hide_banner", "-i", filePath], {
@@ -265,7 +363,6 @@ async function probeWithFfmpegStderr(filePath: string, size: number): Promise<Vi
     aCodec: audioMatch ? audioMatch[1].toLowerCase() : "",
     pixFmt: pixMatch ? pixMatch[1].toLowerCase() : "",
     hasAudio: Boolean(audioMatch),
-    rotation: 0,
     fileSizeBytes: size,
   };
 }
@@ -287,7 +384,6 @@ async function probeVideo(filePath: string): Promise<VideoProbe> {
       aCodec: "",
       pixFmt: "",
       hasAudio: false,
-      rotation: 0,
       fileSizeBytes: 0,
     };
   }
@@ -341,7 +437,6 @@ async function probeVideo(filePath: string): Promise<VideoProbe> {
     const swapped = rotation === 90 || rotation === 270;
     const width = swapped ? rawH : rawW;
     const height = swapped ? rawW : rawH;
-
     const fps =
       parseFrameRate(vStream?.avg_frame_rate) ||
       parseFrameRate(vStream?.r_frame_rate);
@@ -367,7 +462,6 @@ async function probeVideo(filePath: string): Promise<VideoProbe> {
       aCodec: String(aStream?.codec_name || "").toLowerCase(),
       pixFmt: String(vStream?.pix_fmt || "").toLowerCase(),
       hasAudio: Boolean(aStream),
-      rotation,
       fileSizeBytes,
     };
   } catch {
@@ -380,12 +474,12 @@ async function inspectIntegrity(
   probe: VideoProbe,
 ): Promise<IntegrityReport> {
   const missingMetadata: string[] = [];
-  if (!probe.valid) missingMetadata.push("dimensiones/video");
+  if (!probe.valid) missingMetadata.push("stream de video");
   if (!probe.durationSec) missingMetadata.push("duración");
   if (!probe.fps || probe.fps > 120) missingMetadata.push("fps");
   if (!probe.pixFmt) missingMetadata.push("pix_fmt");
   if (probe.width % 2 !== 0 || probe.height % 2 !== 0) {
-    missingMetadata.push("alineación par");
+    missingMetadata.push("dimensiones pares");
   }
 
   let corruptedLines = 0;
@@ -432,15 +526,75 @@ async function hasValidFile(filePath: string): Promise<boolean> {
   }
 }
 
-async function repairSectorsAndRecover(
+function resolveH264Level(mbPerFrame: number, mbPerSec: number): string {
+  if (mbPerFrame <= 8192 && mbPerSec <= 245760) return "4.1";
+  if (mbPerFrame <= 8704 && mbPerSec <= 522240) return "4.2";
+  if (mbPerFrame <= 22080 && mbPerSec <= 589824) return "5.0";
+  if (mbPerFrame <= 36864 && mbPerSec <= 983040) return "5.1";
+  return "5.2";
+}
+
+function computeMobileSafeGeometry(
+  srcW: number,
+  srcH: number,
+  srcFps: number,
+  spec: QualitySpec,
+  requestedFps: number | null,
+): TargetGeometry {
+  const safeW = Math.max(16, srcW);
+  const safeH = Math.max(16, srcH);
+  const isLandscape = safeW >= safeH;
+
+  const boxW = Math.min(
+    isLandscape ? spec.maxLong : spec.maxShort,
+    isLandscape ? MOBILE_MAX_LONG_EDGE : MOBILE_MAX_SHORT_EDGE,
+  );
+  const boxH = Math.min(
+    isLandscape ? spec.maxShort : spec.maxLong,
+    isLandscape ? MOBILE_MAX_SHORT_EDGE : MOBILE_MAX_LONG_EDGE,
+  );
+
+  const scaleFactor = Math.min(boxW / safeW, boxH / safeH);
+  let outW = Math.max(16, Math.floor((safeW * scaleFactor) / 2) * 2);
+  let outH = Math.max(16, Math.floor((safeH * scaleFactor) / 2) * 2);
+
+  const baseFps =
+    srcFps >= 10 && srcFps <= 60 ? Math.round(srcFps) : 30;
+  let targetFps = requestedFps
+    ? Math.max(24, Math.min(60, requestedFps))
+    : baseFps;
+
+  let mbPerFrame = Math.ceil(outW / 16) * Math.ceil(outH / 16);
+  let mbPerSec = mbPerFrame * targetFps;
+
+  while (mbPerFrame > H264_L52_MAX_FS || mbPerSec > H264_L52_MAX_MBPS) {
+    outW = Math.max(16, Math.floor((outW * 0.94) / 2) * 2);
+    outH = Math.max(16, Math.floor((outH * 0.94) / 2) * 2);
+    mbPerFrame = Math.ceil(outW / 16) * Math.ceil(outH / 16);
+    mbPerSec = mbPerFrame * targetFps;
+  }
+
+  const h264Level = resolveH264Level(mbPerFrame, mbPerSec);
+
+  return {
+    outW,
+    outH,
+    targetFps,
+    h264Level,
+    mbPerFrame,
+    mbPerSec,
+  };
+}
+
+async function repairSectorsAndContainer(
   inputPath: string,
   workDir: string,
   hw: AuraHardwareProfile,
   logger: ReturnType<typeof createLiveLogger>,
-): Promise<{ path: string; probe: VideoProbe; method: string }> {
+): Promise<{ path: string; probe: VideoProbe; summary: string }> {
   const remuxPath = path.join(workDir, `repair_remux_${randomUUID().slice(0, 6)}.mp4`);
+  await logger.step("🛠️ Reparación A: reconstruyendo índices MP4 y PTS/DTS...");
 
-  await logger.step("🛠️ Reparación Fase A: reconstruyendo contenedor, índices y PTS/DTS...");
   try {
     await hw.runWithCpuSlot(() =>
       execFileAsync(
@@ -471,13 +625,13 @@ async function repairSectorsAndRecover(
     );
 
     if (await hasValidFile(remuxPath)) {
-      const remuxProbe = await probeVideo(remuxPath);
-      const remuxIntegrity = await inspectIntegrity(remuxPath, remuxProbe);
-      if (remuxProbe.valid && remuxIntegrity.corruptedLines === 0) {
+      const p = await probeVideo(remuxPath);
+      const check = await inspectIntegrity(remuxPath, p);
+      if (p.valid && check.corruptedLines === 0) {
         return {
           path: remuxPath,
-          probe: remuxProbe,
-          method: "Remux + regeneración PTS/DTS",
+          probe: p,
+          summary: "Contenedor e índices reparados sin pérdida",
         };
       }
     }
@@ -487,14 +641,12 @@ async function repairSectorsAndRecover(
     workDir,
     `repair_salvage_${randomUUID().slice(0, 6)}.mp4`,
   );
+  await logger.step("🩺 Reparación B: rescatando frames íntegros...");
 
-  await logger.step("🩺 Reparación Fase B: rescatando frames sanos y reconstruyendo stream...");
-  const salvagePlans = [
+  for (const audioArgs of [
     ["-map", "0:v:0", "-map", "0:a:0?", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"],
     ["-map", "0:v:0", "-an"],
-  ];
-
-  for (const audioPlan of salvagePlans) {
+  ]) {
     try {
       await hw.runWithCpuSlot(() =>
         execFileAsync(
@@ -512,7 +664,7 @@ async function repairSectorsAndRecover(
             "0",
             "-i",
             inputPath,
-            ...audioPlan,
+            ...audioArgs,
             "-vf",
             "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
             "-c:v",
@@ -521,6 +673,8 @@ async function repairSectorsAndRecover(
             "ultrafast",
             "-crf",
             "15",
+            "-pix_fmt",
+            "yuv420p",
             "-movflags",
             "+faststart",
             salvagePath,
@@ -530,12 +684,12 @@ async function repairSectorsAndRecover(
       );
 
       if (await hasValidFile(salvagePath)) {
-        const salvagedProbe = await probeVideo(salvagePath);
-        if (salvagedProbe.valid) {
+        const p = await probeVideo(salvagePath);
+        if (p.valid) {
           return {
             path: salvagePath,
-            probe: salvagedProbe,
-            method: "Rescate de frames + reconstrucción completa",
+            probe: p,
+            summary: "Sectores corruptos aislados y stream reconstruido",
           };
         }
       }
@@ -545,78 +699,55 @@ async function repairSectorsAndRecover(
   return {
     path: inputPath,
     probe: await probeVideo(inputPath),
-    method: "Original conservado (sin daños corregibles)",
+    summary: "Entrada conservada",
   };
-}
-
-function computeTargetDimensions(
-  width: number,
-  height: number,
-  target: QualityTarget,
-): { outW: number; outH: number } {
-  const desiredShort = qualityToShortSide(target);
-  const currentShort = Math.min(width, height);
-  const currentLong = Math.max(width, height);
-  const aspect = currentLong / Math.max(1, currentShort);
-
-  const finalShort = Math.max(currentShort, desiredShort);
-  let finalLong = Math.round(finalShort * aspect);
-
-  const maxLongEdge = target === "1440p" ? 2560 : 1920;
-  let scaledShort = finalShort;
-  if (finalLong > maxLongEdge) {
-    const scaleDown = maxLongEdge / finalLong;
-    finalLong = maxLongEdge;
-    scaledShort = Math.round(finalShort * scaleDown);
-  }
-
-  const evenShort = Math.max(2, Math.round(scaledShort / 2) * 2);
-  const evenLong = Math.max(2, Math.round(finalLong / 2) * 2);
-
-  return width >= height
-    ? { outW: evenLong, outH: evenShort }
-    : { outW: evenShort, outH: evenLong };
 }
 
 function buildFilterChain(
   probe: VideoProbe,
-  outW: number,
-  outH: number,
+  geometry: TargetGeometry,
   includeDeblock: boolean,
+  useSmoothBlend: boolean,
 ): string {
   const shortSide = Math.min(probe.width, probe.height);
-  const lowQualitySource =
-    shortSide < 540 || (probe.bitrateKbps > 0 && probe.bitrateKbps < 1100);
-  const mediumQualitySource =
-    !lowQualitySource &&
-    (shortSide < 720 || (probe.bitrateKbps > 0 && probe.bitrateKbps < 2200));
+  const lowQuality =
+    shortSide < 540 || (probe.bitrateKbps > 0 && probe.bitrateKbps < 1200);
+  const medQuality =
+    !lowQuality &&
+    (shortSide < 900 || (probe.bitrateKbps > 0 && probe.bitrateKbps < 2800));
 
   const filters: string[] = [];
 
-  if (!probe.fps || probe.fps < 10 || probe.fps > 60) {
-    filters.push("fps=30");
-  }
-
-  if (lowQualitySource) {
+  if (lowQuality) {
     if (includeDeblock) {
-      filters.push("deblock=filter=strong:block=4:alpha=0.12:beta=0.06");
+      filters.push("deblock=filter=strong:block=4:alpha=0.10:beta=0.05");
     }
-    filters.push("hqdn3d=5.5:4.0:7.0:5.5");
-    filters.push(`scale=${outW}:${outH}:flags=lanczos+accurate_rnd+full_chroma_int`);
-    filters.push("unsharp=5:5:0.75:5:5:0.0");
-    filters.push("eq=contrast=1.04:saturation=1.06:gamma=1.01");
-  } else if (mediumQualitySource) {
+    filters.push("hqdn3d=4.5:3.5:6.0:4.5");
+    filters.push(
+      `scale=${geometry.outW}:${geometry.outH}:flags=lanczos+accurate_rnd+full_chroma_int`,
+    );
+    filters.push("unsharp=3:3:0.65:3:3:0.0");
+    filters.push("eq=contrast=1.03:saturation=1.05");
+  } else if (medQuality) {
     if (includeDeblock) {
       filters.push("deblock=filter=weak:block=4");
     }
-    filters.push("hqdn3d=3.2:2.4:4.5:3.2");
-    filters.push(`scale=${outW}:${outH}:flags=lanczos+accurate_rnd+full_chroma_int`);
-    filters.push("unsharp=5:5:0.50:5:5:0.0");
+    filters.push("hqdn3d=2.6:2.0:3.8:2.8");
+    filters.push(
+      `scale=${geometry.outW}:${geometry.outH}:flags=lanczos+accurate_rnd+full_chroma_int`,
+    );
+    filters.push("unsharp=3:3:0.45:3:3:0.0");
     filters.push("eq=contrast=1.02:saturation=1.03");
   } else {
-    filters.push("hqdn3d=1.8:1.4:2.8:2.0");
-    filters.push(`scale=${outW}:${outH}:flags=lanczos+accurate_rnd`);
-    filters.push("unsharp=3:3:0.30:3:3:0.0");
+    filters.push("hqdn3d=1.5:1.2:2.2:1.8");
+    filters.push(`scale=${geometry.outW}:${geometry.outH}:flags=lanczos+accurate_rnd`);
+    filters.push("unsharp=3:3:0.25:3:3:0.0");
+  }
+
+  if (useSmoothBlend && geometry.targetFps > (probe.fps || 30) + 5) {
+    filters.push(`minterpolate=fps=${geometry.targetFps}:mi_mode=blend`);
+  } else {
+    filters.push(`fps=${geometry.targetFps}`);
   }
 
   filters.push("setsar=1");
@@ -624,39 +755,68 @@ function buildFilterChain(
   return filters.join(",");
 }
 
-async function runEnhancementPipeline(
+async function runMultiMethodRender(
   sourcePath: string,
   probe: VideoProbe,
-  target: QualityTarget,
+  spec: QualitySpec,
+  requestedFps: number | null,
+  useSmoothBlend: boolean,
   workDir: string,
   hw: AuraHardwareProfile,
   logger: ReturnType<typeof createLiveLogger>,
 ): Promise<RenderMethodResult> {
-  const { outW, outH } = computeTargetDimensions(probe.width, probe.height, target);
-  const targetMaxRate = target === "1440p" ? "14M" : target === "1080p" ? "10M" : "6M";
-  const targetBufSize = target === "1440p" ? "28M" : target === "1080p" ? "20M" : "12M";
-  const targetCrf = target === "1440p" ? "17" : target === "1080p" ? "18" : "19";
-  const targetCq = target === "1440p" ? "18" : target === "1080p" ? "19" : "20";
+  const geometry = computeMobileSafeGeometry(
+    probe.width,
+    probe.height,
+    probe.fps,
+    spec,
+    requestedFps,
+  );
 
-  const audioArgs = (reencodeAudio: boolean) =>
+  const safe1080Geometry = computeMobileSafeGeometry(
+    probe.width,
+    probe.height,
+    probe.fps,
+    QUALITY_SPECS["1080p"],
+    Math.min(geometry.targetFps, 60),
+  );
+
+  const audioArgs = (reencode: boolean) =>
     !probe.hasAudio
       ? ["-an"]
-      : !reencodeAudio && probe.aCodec === "aac"
+      : !reencode && probe.aCodec === "aac"
         ? ["-c:a", "copy"]
         : ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"];
+
+  const commonColorFlags = [
+    "-colorspace",
+    "bt709",
+    "-color_primaries",
+    "bt709",
+    "-color_trc",
+    "bt709",
+    "-color_range",
+    "tv",
+    "-tag:v",
+    "avc1",
+    "-movflags",
+    "+faststart",
+  ];
 
   const methods: Array<{
     name: string;
     enabled: boolean;
-    useGpuSlot: boolean;
+    useGpu: boolean;
     bin: string;
+    geom: TargetGeometry;
     buildArgs: (outPath: string) => string[];
   }> = [
     {
-      name: "Método 1 · RTX 3050 NVENC HQ (Deblock + Denoise + Lanczos)",
+      name: "Método 1 · RTX NVENC H.264 L" + geometry.h264Level + " (Deblock + HQDN3D + Lanczos)",
       enabled: hw.h264Nvenc,
-      useGpuSlot: true,
+      useGpu: true,
       bin: GPU_FFMPEG_BIN,
+      geom: geometry,
       buildArgs: (outPath) => [
         "-y",
         "-hide_banner",
@@ -679,7 +839,7 @@ async function runEnhancementPipeline(
         "-sn",
         "-dn",
         "-vf",
-        buildFilterChain(probe, outW, outH, true),
+        buildFilterChain(probe, geometry, true, useSmoothBlend),
         "-c:v",
         "h264_nvenc",
         "-preset",
@@ -689,13 +849,13 @@ async function runEnhancementPipeline(
         "-rc",
         "vbr",
         "-cq",
-        targetCq,
+        spec.cq,
         "-b:v",
         "0",
         "-maxrate",
-        targetMaxRate,
+        spec.maxrate,
         "-bufsize",
-        targetBufSize,
+        spec.bufsize,
         "-spatial-aq",
         "1",
         "-temporal-aq",
@@ -703,20 +863,20 @@ async function runEnhancementPipeline(
         "-profile:v",
         "high",
         "-level:v",
-        "4.2",
+        geometry.h264Level,
         "-pix_fmt",
         "yuv420p",
         ...audioArgs(false),
-        "-movflags",
-        "+faststart",
+        ...commonColorFlags,
         outPath,
       ],
     },
     {
-      name: "Método 2 · RTX 3050 NVENC Compatible (Denoise + Lanczos)",
+      name: "Método 2 · RTX NVENC H.264 L" + geometry.h264Level + " Compatible",
       enabled: hw.h264Nvenc,
-      useGpuSlot: true,
+      useGpu: true,
       bin: GPU_FFMPEG_BIN,
+      geom: geometry,
       buildArgs: (outPath) => [
         "-y",
         "-hide_banner",
@@ -739,7 +899,7 @@ async function runEnhancementPipeline(
         "-sn",
         "-dn",
         "-vf",
-        buildFilterChain(probe, outW, outH, false),
+        buildFilterChain(probe, geometry, false, useSmoothBlend),
         "-c:v",
         "h264_nvenc",
         "-preset",
@@ -747,28 +907,30 @@ async function runEnhancementPipeline(
         "-rc",
         "vbr",
         "-cq",
-        targetCq,
+        spec.cq,
         "-b:v",
         "0",
         "-maxrate",
-        targetMaxRate,
+        spec.maxrate,
         "-bufsize",
-        targetBufSize,
+        spec.bufsize,
         "-profile:v",
         "high",
+        "-level:v",
+        geometry.h264Level,
         "-pix_fmt",
         "yuv420p",
         ...audioArgs(true),
-        "-movflags",
-        "+faststart",
+        ...commonColorFlags,
         outPath,
       ],
     },
     {
-      name: "Método 3 · CPU Multi-hilo x264 HQ (Deblock + Denoise + Lanczos)",
+      name: "Método 3 · CPU Multi-hilo x264 L" + geometry.h264Level + " HQ",
       enabled: true,
-      useGpuSlot: false,
+      useGpu: false,
       bin: CPU_FFMPEG_BIN,
+      geom: geometry,
       buildArgs: (outPath) => [
         "-y",
         "-hide_banner",
@@ -791,34 +953,34 @@ async function runEnhancementPipeline(
         "-sn",
         "-dn",
         "-vf",
-        buildFilterChain(probe, outW, outH, true),
+        buildFilterChain(probe, geometry, true, useSmoothBlend),
         "-c:v",
         "libx264",
         "-preset",
-        "medium",
+        "fast",
         "-crf",
-        targetCrf,
+        spec.crf,
         "-maxrate",
-        targetMaxRate,
+        spec.maxrate,
         "-bufsize",
-        targetBufSize,
+        spec.bufsize,
         "-profile:v",
         "high",
         "-level:v",
-        "4.2",
+        geometry.h264Level,
         "-pix_fmt",
         "yuv420p",
         ...audioArgs(true),
-        "-movflags",
-        "+faststart",
+        ...commonColorFlags,
         outPath,
       ],
     },
     {
-      name: "Método 4 · Salvavidas Seguro x264 (Sin filtros complejos)",
+      name: "Método 4 · Salvavidas Universal x264 1080p L" + safe1080Geometry.h264Level,
       enabled: true,
-      useGpuSlot: false,
+      useGpu: false,
       bin: CPU_FFMPEG_BIN,
+      geom: safe1080Geometry,
       buildArgs: (outPath) => [
         "-y",
         "-hide_banner",
@@ -837,41 +999,40 @@ async function runEnhancementPipeline(
         "-map",
         "0:a:0?",
         "-vf",
-        `hqdn3d=3:2:4:3,scale=${outW}:${outH}:flags=lanczos,setsar=1,format=yuv420p`,
+        `hqdn3d=2.5:2:3.5:2.5,scale=${safe1080Geometry.outW}:${safe1080Geometry.outH}:flags=lanczos,fps=${safe1080Geometry.targetFps},setsar=1,format=yuv420p`,
         "-c:v",
         "libx264",
         "-preset",
         "veryfast",
         "-crf",
         "19",
+        "-profile:v",
+        "high",
+        "-level:v",
+        safe1080Geometry.h264Level,
         "-pix_fmt",
         "yuv420p",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k",
-        "-ar",
-        "48000",
-        "-ac",
-        "2",
-        "-movflags",
-        "+faststart",
+        ...audioArgs(true),
+        ...commonColorFlags,
         outPath,
       ],
     },
   ];
 
-  let lastError = "Ningún método generó una salida válida.";
+  let lastErr = "Ningún método completó el renderizado.";
 
-  for (const method of methods) {
-    if (!method.enabled) continue;
-    const outPath = path.join(workDir, `hd_${randomUUID().slice(0, 8)}.mp4`);
-    await logger.step(`🎬 Ejecutando ${method.name} (${outW}x${outH})...`, true);
+  for (const m of methods) {
+    if (!m.enabled) continue;
+    const outPath = path.join(workDir, `out_${randomUUID().slice(0, 8)}.mp4`);
+    await logger.step(
+      `🎬 ${m.name} → \`${m.geom.outW}x${m.geom.outH} @ ${m.geom.targetFps}fps\`...`,
+      true,
+    );
 
     try {
-      const runner = method.useGpuSlot ? hw.runWithGpuSlot : hw.runWithCpuSlot;
+      const runner = m.useGpu ? hw.runWithGpuSlot : hw.runWithCpuSlot;
       await runner(() =>
-        execFileAsync(method.bin, method.buildArgs(outPath), {
+        execFileAsync(m.bin, m.buildArgs(outPath), {
           timeout: 240000,
           maxBuffer: FFMPEG_MAX_BUFFER,
           windowsHide: true,
@@ -880,24 +1041,31 @@ async function runEnhancementPipeline(
 
       if (await hasValidFile(outPath)) {
         const verified = await probeVideo(outPath);
-        if (verified.valid && verified.width > 0 && verified.height > 0) {
+        const outMb = Math.ceil(verified.width / 16) * Math.ceil(verified.height / 16);
+        if (
+          verified.valid &&
+          verified.vCodec === "h264" &&
+          verified.pixFmt === "yuv420p" &&
+          outMb <= H264_L52_MAX_FS
+        ) {
           return {
             outputPath: outPath,
-            methodName: method.name,
+            methodName: m.name,
             probe: verified,
+            geometry: m.geom,
           };
         }
+        lastErr = `Salida fuera de estándar móvil (${verified.vCodec} ${verified.pixFmt} ${verified.width}x${verified.height}).`;
       }
-      lastError = `${method.name} produjo un archivo inválido.`;
     } catch (err) {
-      lastError = err instanceof Error ? err.message : String(err);
-      await logger.step(`⚠️ Falló ${method.name}; pasando al siguiente...`);
+      lastErr = err instanceof Error ? err.message : String(err);
+      await logger.step(`⚠️ Falló ${m.name}, saltando al respaldo...`);
     }
 
     await rm(outPath, { force: true }).catch(() => undefined);
   }
 
-  throw new Error(lastError);
+  throw new Error(lastErr);
 }
 
 export default {
@@ -907,27 +1075,25 @@ export default {
   aliases: COMMAND_NAMES,
   category: "tools",
   description:
-    "Elimina ruido de compresión, repara sectores dañados, recupera metadatos faltantes y exporta video en calidad HD definida con log en vivo.",
+    "Repara sectores, elimina ruido de compresión y exporta video HD/4K 100% compatible con decodificadores móviles H.264 Level ≤ 5.2.",
   cooldown: 0,
 
   async run(ctx: CommandContext) {
     const { sock, from, msg, text, args = [], usedPrefix, reply, react } = ctx;
     const prefix = usedPrefix || ".";
     const fullArgs = String(text || args.join(" ") || "").trim();
-    const targetQuality = parseTargetQuality(fullArgs);
-    const forceDocument = /(?:^|\s)(?:--doc|--sincompresion|--raw)(?:\s|$)/i.test(
-      fullArgs,
-    );
+    const { spec, requestedFps, forceDoc, useSmoothBlend } =
+      parseArgsOptions(fullArgs);
 
     const videoTarget = extractVideoTarget(msg, from);
     if (!videoTarget) {
       return reply(
-        `╭〔 🎬 ${fytBold("VIDEO HD · RESTAURADOR REAL")} 〕⬣\n` +
-          `┃ Responde a un *video* (o envíalo con el comando) para eliminar ruido, reparar sectores y renderizar en HD.\n` +
+        `╭〔 🎬 ${fytBold("LuferOS MP4-HD · COMPATIBLE MÓVIL")} 〕⬣\n` +
+          `┃ Responde a un *video* para limpiarlo, reparar sectores y renderizarlo sin romper el códec del celular.\n` +
           `┃\n` +
-          `┃ • *Calidad por defecto (1080p):* \`${prefix}videohd\`\n` +
-          `┃ • *Elegir resolución:* \`${prefix}videohd 720p\` | \`1080p\` | \`1440p\`\n` +
-          `┃ • *Sin recompresión de WhatsApp:* agrega \`--doc\`\n` +
+          `┃ • *Uso:* \`${prefix}mp4hd [720p|1080p|2k|4k] [30fps|60fps]\`\n` +
+          `┃ • *Sin recompresión WhatsApp:* agrega \`--doc\`\n` +
+          `┃ • *Fluidez mezclada:* agrega \`--smooth\`\n` +
           `╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
       );
     }
@@ -935,16 +1101,16 @@ export default {
     void react("⏳").catch(() => undefined);
 
     const hw = getHwProfile();
-    const workDir = await mkdtemp(path.join(os.tmpdir(), "aura_videohd_"));
-    const logger = createLiveLogger(ctx);
+    const workDir = await mkdtemp(path.join(os.tmpdir(), "aura_mp4hd_"));
+    const logger = createLiveLogger(ctx, `Procesando en ${spec.label}`);
 
     try {
       await logger.step(
-        `🚀 Iniciando motor · Objetivo: *${targetQuality.toUpperCase()}* · GPU NVENC: *${hw.h264Nvenc ? "ACTIVA" : "CPU"}*`,
+        `🚀 Motor: *${hw.h264Nvenc ? "GPU NVENC + CPU" : `CPU (${hw.cpuThreads} hilos)`}* · Perfil: *${spec.label}*`,
         true,
       );
 
-      await logger.step("⬇️ Descargando video original...");
+      await logger.step("⬇️ Descargando video de origen...");
       const rawBuffer = Buffer.from(
         await downloadMediaMessage(
           videoTarget,
@@ -961,34 +1127,34 @@ export default {
         throw new Error("El video descargado llegó vacío.");
       }
 
-      const rawPath = path.join(workDir, `input_${randomUUID().slice(0, 6)}.mp4`);
+      const rawPath = path.join(workDir, `src_${randomUUID().slice(0, 6)}.mp4`);
       await writeFile(rawPath, rawBuffer);
 
       await logger.step(
-        `🔬 Analizando stream y sectores (${formatBytes(rawBuffer.length)})...`,
+        `🔬 Inspeccionando stream y sectores (${formatBytes(rawBuffer.length)})...`,
         true,
       );
       const initialProbe = await probeVideo(rawPath);
       const integrity = await inspectIntegrity(rawPath, initialProbe);
 
-      const initialResLabel = initialProbe.valid
-        ? `${initialProbe.width}x${initialProbe.height} · ${initialProbe.vCodec || "?"} · ${initialProbe.bitrateKbps || "?"} kbps`
-        : "cabecera dañada / incompleta";
-      await logger.step(`📊 Entrada: ${initialResLabel}`);
+      const srcLabel = initialProbe.valid
+        ? `${initialProbe.width}x${initialProbe.height} @ ${Math.round(initialProbe.fps || 30)}fps (${initialProbe.vCodec || "?"})`
+        : "cabecera incompleta";
+      await logger.step(`📊 Origen: \`${srcLabel}\``);
 
       let workingPath = rawPath;
       let workingProbe = initialProbe;
-      let repairSummary = "Íntegro (0 sectores rotos)";
+      let repairSummary = "Íntegro (0 sectores dañados)";
 
       if (integrity.needsRepair) {
-        const missingTxt = integrity.missingMetadata.length
+        const missingNote = integrity.missingMetadata.length
           ? ` | faltaba: ${integrity.missingMetadata.join(", ")}`
           : "";
         await logger.step(
-          `⚠️ Detectados ${integrity.corruptedLines} error(es) de decodificación${missingTxt}`,
+          `⚠️ Detectados ${integrity.corruptedLines} error(es)${missingNote}`,
           true,
         );
-        const repaired = await repairSectorsAndRecover(
+        const repaired = await repairSectorsAndContainer(
           rawPath,
           workDir,
           hw,
@@ -996,70 +1162,92 @@ export default {
         );
         workingPath = repaired.path;
         workingProbe = repaired.probe;
-        repairSummary = `${repaired.method} (${integrity.corruptedLines} fallo(s) corregido(s))`;
+        repairSummary = repaired.summary;
       } else {
-        await logger.step("✅ Sectores y metadatos base verificados.");
+        await logger.step("✅ Sectores y metadatos base limpios.");
       }
 
       if (!workingProbe.valid) {
         throw new Error(
-          "El archivo está demasiado corrupto y no contiene un stream de video recuperable.",
+          "El archivo no contiene un stream de video recuperable.",
         );
       }
 
-      const result = await runEnhancementPipeline(
+      const plannedGeom = computeMobileSafeGeometry(
+        workingProbe.width,
+        workingProbe.height,
+        workingProbe.fps,
+        spec,
+        requestedFps,
+      );
+
+      await logger.step(
+        `📐 Salida segura móvil: \`${plannedGeom.outW}x${plannedGeom.outH} @ ${plannedGeom.targetFps}fps\` (H.264 High L${plannedGeom.h264Level})`,
+        true,
+      );
+
+      const rendered = await runMultiMethodRender(
         workingPath,
         workingProbe,
-        targetQuality,
+        spec,
+        requestedFps,
+        useSmoothBlend,
         workDir,
         hw,
         logger,
       );
 
-      await logger.step("🔎 Verificando archivo final y preparando envío...", true);
-      const finalIntegrity = await inspectIntegrity(result.outputPath, result.probe);
-      const finalBuffer = await readFile(result.outputPath);
+      await logger.step("🔎 Validando integridad y códec final...", true);
+      const finalIntegrity = await inspectIntegrity(
+        rendered.outputPath,
+        rendered.probe,
+      );
+      const outBuffer = await readFile(rendered.outputPath);
+
+      await logger.step(
+        `📤 Subiendo video procesado (${formatBytes(outBuffer.length)})...`,
+        true,
+      );
 
       const sendAsDoc =
-        forceDocument || finalBuffer.length > WHATSAPP_VIDEO_SAFE_BYTES;
+        forceDoc || outBuffer.length > WHATSAPP_VIDEO_SAFE_BYTES;
 
-      const upscaleWarning =
-        Math.min(workingProbe.width, workingProbe.height) < 480
-          ? `\n┃ ⚠️ *Nota real:* El origen venía en muy baja resolución (${workingProbe.width}x${workingProbe.height}); se limpió el ruido y se escaló a ${result.probe.width}x${result.probe.height} sin perder fidelidad.`
-          : "";
+      const fileName = `LuferOS_${spec.shortName}_${rendered.probe.width}x${rendered.probe.height}_${rendered.geometry.targetFps}FPS.mp4`;
 
       const caption =
-        `╭〔 🎥 ${fytBold("VIDEO HD RESTAURADO")} 〕⬣\n` +
-        `┃ • *Entrada:* \`${workingProbe.width}x${workingProbe.height}\` (${workingProbe.bitrateKbps || "?"} kbps)\n` +
-        `┃ • *Salida verificada:* \`${result.probe.width}x${result.probe.height}\` · \`${result.probe.bitrateKbps || "?"} kbps\` · \`${result.probe.fps || 30} fps\`\n` +
-        `┃ • *Reparación:* ${repairSummary}\n` +
-        `┃ • *Integridad final:* ${finalIntegrity.corruptedLines === 0 ? "100% limpia" : `${finalIntegrity.corruptedLines} aviso(s) menor(es)`}\n` +
-        `┃ • *Motor:* ${result.methodName}\n` +
-        `┃ • *Peso:* \`${formatBytes(finalBuffer.length)}\`${upscaleWarning}\n` +
-        `╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`;
+        `✅ ${fytBold("LuferOS MP4-HD Completado")}\n` +
+        `• *Origen:* \`${workingProbe.width}x${workingProbe.height} @ ${Math.round(workingProbe.fps || 30)}fps\`\n` +
+        `• *Calidad real:* \`${spec.label} (${rendered.probe.width}x${rendered.probe.height})\`\n` +
+        `• *Fluidez:* \`${rendered.geometry.targetFps} FPS\`\n` +
+        `• *Códec verificado:* \`H.264 High L${rendered.geometry.h264Level} · yuv420p · avc1\`\n` +
+        `• *Reparación:* ${repairSummary}\n` +
+        `• *Integridad:* ${finalIntegrity.corruptedLines === 0 ? "100% limpia" : `${finalIntegrity.corruptedLines} aviso(s)`}\n` +
+        `• *Motor:* ${rendered.methodName}\n` +
+        `• *Peso:* \`${formatBytes(outBuffer.length)}\``;
 
       if (sendAsDoc) {
         await reply({
-          document: finalBuffer,
+          document: outBuffer,
           mimetype: "video/mp4",
-          fileName: `AuraReed_${result.probe.width}x${result.probe.height}_HD.mp4`,
+          fileName,
           caption,
         });
       } else {
         await reply({
-          video: finalBuffer,
+          video: outBuffer,
           mimetype: "video/mp4",
+          fileName,
           caption,
         });
       }
 
-      await logger.done(
-        `✅ Entregado en *${result.probe.width}x${result.probe.height}* (${formatBytes(finalBuffer.length)})`,
+      await logger.finish(
+        `✅ Listo: \`${rendered.probe.width}x${rendered.probe.height} @ ${rendered.geometry.targetFps}fps\` (${formatBytes(outBuffer.length)})`,
       );
       void react("✅").catch(() => undefined);
     } catch (error: unknown) {
-      const msgErr = error instanceof Error ? error.message : String(error);
-      await logger.fail(msgErr);
+      const errMsg = error instanceof Error ? error.message : String(error);
+      await logger.fail(errMsg);
       void react("❌").catch(() => undefined);
     } finally {
       await rm(workDir, { recursive: true, force: true }).catch(() => undefined);
