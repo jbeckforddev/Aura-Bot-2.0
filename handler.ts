@@ -8,6 +8,7 @@ import {
 import { cmdLog } from "./core/logger.ts";
 import { handleChannelStatus } from "./cmd/group/gstatus.ts";
 import {
+  fytBold,
   NOT_CMD_FOUND,
   ERROR_CMD,
   NOT_BOT_ADMIN,
@@ -1306,6 +1307,36 @@ async function handleMessageInternal(
         ),
       ],
     };
+
+    // Enforce group command restrictions before counters, cooldowns or execution.
+    // Read via the active database so a just-updated policy is not hidden by
+    // the handler's separate group metadata cache.
+    if (isGroup) {
+      const latestGroup = runtimeDb.getGroup(from);
+      const restricted = latestGroup?.restrictedCommands ?? latestGroup?.data?.restrictedCommands;
+      const commandNames = [cmdName, ...(Array.isArray(plugin.name) ? plugin.name : [plugin.name])]
+        .map((name) => String(name).trim().toLowerCase());
+      const isRestrictionManager = commandNames.includes("restrictcmd");
+      if (
+        !isRestrictionManager &&
+        Array.isArray(restricted) &&
+        restricted.some((name) =>
+          typeof name === "string" &&
+          commandNames.includes(name.trim().replace(/^\./, "").toLowerCase())
+        )
+      ) {
+        return ctx.reply({
+          text: t("cmd_value0_value1_value2_el_comand_c9c0f549", {
+            value0: "🔒",
+            value1: fytBold(t("cmd_aura_reed_95dcfb15")),
+            value2: fytBold("COMANDO BLOQUEADO"),
+            value3: cmdName,
+            value4: "restringido en este grupo",
+            value5: fytBold(t("cmd_system_29d43743")),
+          }),
+        });
+      }
+    }
 
     const disabledCategories = groupData?.catBlocked ?? [];
     const pluginCategory = String(plugin.category ?? "")
