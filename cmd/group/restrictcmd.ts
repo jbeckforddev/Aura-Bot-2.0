@@ -10,7 +10,8 @@ export default {
   groupOnly: true,
   adminOnly: true,
   async run(ctx: CommandContext) {
-    if (!ctx.isAdmin && !ctx.isMod && !ctx.isOwner)
+    // Only actual WhatsApp group administrators may manage restrictions.
+    if (ctx.isGroup !== true || ctx.isAdmin !== true)
       return ctx.reply({
         text: t("cmd_value0_value1_solo_los_adminis_ea920f8c", { value0: fytBold(t("cmd_aura_reed_95dcfb15")), value1: fytBold(t("cmd_permiso_denegado_a479cad0")), value2: fytBold(t("cmd_system_alert_780bb6b6")) }),
       });
