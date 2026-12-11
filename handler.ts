@@ -8,6 +8,7 @@ import {
   proto,
 } from "baileys";
 import { cmdLog } from "./core/logger.ts";
+import { hasVideoMute, isVideoMessage } from "./core/muteVideo.mjs";
 import {
   fytBold,
   NOT_CMD_FOUND,
@@ -39,6 +40,7 @@ import {
   handleGroupSpam,
   handleGroupToxic,
   isPrimaryBotForGroup,
+  getAdminSocket,
 } from "./core/groupModeration.ts";
 import {
   checkDownloadCoins,
@@ -1016,6 +1018,26 @@ async function handleMessageInternal(
     }
 
     if (isGroup) {
+      // Independent video-only moderation. Do not bypass this for video captions containing commands.
+      if (
+        isPrimaryGroupBot && !msg.key?.fromMe &&
+        !isBotUser && !isAdmin && !isMod && msg.key?.id &&
+        isVideoMessage(msg.message) &&
+        hasVideoMute(groupData?.videoMutedUsers ?? groupData?.data?.videoMutedUsers, [
+          msg.key?.participant, msg.key?.participantAlt, msg.participant, sender, senderLid, rawSenderLid,
+        ])
+      ) {
+        try {
+          const actionSocket = isBotAdmin ? sock : await getAdminSocket(sock, from);
+          if (actionSocket) {
+            await actionSocket.sendMessage(from, { delete: msg.key });
+            return;
+          }
+          logger.warn?.("No hay un socket administrador disponible para eliminar el video silenciado.");
+        } catch (error) {
+          logger.warn?.("Error al eliminar video de usuario silenciado: " + String(error));
+        }
+      }
       if (
         isPrimaryGroupBot &&
         groupData?.antilink &&

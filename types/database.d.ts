@@ -85,6 +85,7 @@ export interface GroupRankingPage {
 }
 
 export interface DatabaseGroupData {
+  videoMutedUsers?: Record<string, number>;
   selfConfigured?: boolean;
   warns?: Record<string, GroupWarnEntry[]>;
   welcomeMessage?: string | null;
@@ -116,6 +117,7 @@ export interface DatabaseGroup {
   self?: number;
   catBlocked?: string[] | string;
   mutedUsers?: string[] | string;
+  videoMutedUsers?: Record<string, number>;
   primaryBot?: string | null;
   chatBanned?: boolean | number;
   botOn?: number;

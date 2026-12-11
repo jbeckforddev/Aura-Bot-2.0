@@ -175,7 +175,7 @@ function buildAdminTokenSet(metadata: GroupMetadata | null): Set<string> {
   return admins;
 }
 
-async function getAdminSocket(
+export async function getAdminSocket(
   current: ExtendedWASocket,
   groupJid: string,
 ): Promise<ExtendedWASocket | null> {
