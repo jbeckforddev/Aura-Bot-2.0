@@ -23,7 +23,9 @@ export default {
     if (!/^\d+@(?:lid|s\.whatsapp\.net)$/.test(target)) return ctx.reply("Usuario inválido.");
     const messageId = ctx.msg.key?.id;
     if (!messageId) return ctx.reply("No se pudo identificar la operación.");
-    const balance = withEconomyTransaction(target, () => {
+    let balance:number|null;
+    try {
+    balance = withEconomyTransaction(target, () => {
       if (!recordEconomyGrant(ctx.from + ':' + messageId, ctx.sender, target, amount)) return null;
       const user = economyUser(ctx, target);
       const next = user.bolsillo + amount;
@@ -31,6 +33,10 @@ export default {
       saveEconomy(ctx, target, { ...user, bolsillo: next, coins: next });
       return next;
     });
+    } catch(error) {
+      console.error("[addcoins] Error de transacción:",error);
+      return ctx.reply("╭〔 💰 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ No se pudo registrar el abono.\n╰━━━━━━━━━━━━⬣");
+    }
     if (balance === null) return ctx.reply("Esta operación ya fue registrada; no se duplicó el abono.");
     return ctx.reply({ text: ["╭〔 💰 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ 𝐌𝐎𝐍𝐄𝐃𝐀𝐒 𝐀Ñ𝐀𝐃𝐈𝐃𝐀𝐒","╰━━━━━━━━━━━━⬣","┃ Usuario: @" + target.split("@")[0],"┃ Abono: +" + formatMoney(amount, ctx),"┃ Bolsillo: " + formatMoney(balance, ctx),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n"), mentions: [target] });
   },

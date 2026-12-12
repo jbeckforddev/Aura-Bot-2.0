@@ -1339,6 +1339,12 @@ export function recordEconomyGrant(operation: string, actor: string, target: str
   return db_instance.prepare("INSERT OR IGNORE INTO EconomyOwnerGrants(operation, actor, target, amount, created_at) VALUES (?, ?, ?, ?, ?)").run(operation, actor, target, amount, Date.now()).changes === 1;
 }
 
+// Worker mutation receipts share the same SQLite transaction as wallet and upgrades.
+export function recordWorkerOperation(operation:string,actor:string,action:string):boolean {
+  db_instance.exec("CREATE TABLE IF NOT EXISTS EconomyWorkerOperations (operation TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, created_at INTEGER NOT NULL)");
+  return db_instance.prepare("INSERT OR IGNORE INTO EconomyWorkerOperations(operation,actor,action,created_at) VALUES (?,?,?,?)").run(operation,actor,action,Date.now()).changes===1;
+}
+
 // Serialize new economy mutations on Aura.db and discard stale user snapshots.
 export function withEconomyTransaction<T>(jid: string, action: () => T): T {
   const keys = new Set<string>([jid, normalizeJid(jid)]);

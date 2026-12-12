@@ -9,12 +9,12 @@ export const UPGRADES = ["velocidad","produccion","seguridad"] as const;
 export type WorkerKind = keyof typeof WORKERS;
 export type Upgrade = typeof UPGRADES[number];
 export type Worker = { velocidad: number; produccion: number; seguridad: number; next: number };
-export type WorkerPending = { token:string; group:string; until:number; messageId?:string };
+export type WorkerPending = { token:string; group:string; until:number; messageId?:string; userId?:string };
 export type WorkerState = { roster: Partial<Record<WorkerKind,Worker>>; tickets: number; lastRedeem: number; pending?:WorkerPending };
 export const RESERVATION_MS = 5*60000;
-export function reservePass(state:WorkerState,token:string,group:string,now:number):boolean {
+export function reservePass(state:WorkerState,token:string,group:string,now:number,userId?:string):boolean {
   if(state.pending||state.tickets<1||now-state.lastRedeem<REDEEM_DELAY) return false;
-  state.tickets--; state.lastRedeem=now; state.pending={token,group,until:now+RESERVATION_MS}; return true;
+  state.tickets--; state.lastRedeem=now; state.pending={token,group,until:now+RESERVATION_MS,...(userId?{userId}:{})}; return true;
 }
 export function recoverPass(state:WorkerState,now:number,hasDraw:(p:WorkerPending)=>boolean,token?:string):boolean {
   const p=state.pending;
@@ -55,7 +55,7 @@ export function readWorkers(raw:unknown):WorkerState {
   const tickets=Number(data.tickets);
   const lastRedeem=Number(data.lastRedeem);
   const p=data.pending as WorkerPending|undefined;
-  const pending=p && typeof p.token==="string" && typeof p.group==="string" && Number.isSafeInteger(p.until) && p.until>0 && (p.messageId===undefined||typeof p.messageId==="string") ? {...p}:undefined;
+  const pending=p && typeof p.token==="string" && typeof p.group==="string" && Number.isSafeInteger(p.until) && p.until>0 && (p.messageId===undefined||typeof p.messageId==="string") && (p.userId===undefined||typeof p.userId==="string") ? {...p}:undefined;
   return {roster,tickets:Number.isSafeInteger(tickets)?Math.min(MAX_TICKETS,Math.max(0,tickets)):0,lastRedeem:Number.isSafeInteger(lastRedeem)&&lastRedeem>=0?lastRedeem:0,...(pending?{pending}:{})};
 }
 export function settleWorkers(state:WorkerState,now:number) {

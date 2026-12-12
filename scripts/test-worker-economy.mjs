@@ -67,3 +67,14 @@ test("pending pass occupies one slot and refund preserves cap",()=>{
   assert.equal(recoverPass(s,due,()=>false),true);
   assert.equal(s.tickets,5);
 });
+
+test("receipt identity survives a change in resolved JID",()=>{
+  const now=1000000000;
+  const state=readWorkers({tickets:1});
+  reservePass(state,"one","group",now,"123@lid");
+  state.pending.messageId="wa";
+  const restored=readWorkers(JSON.parse(JSON.stringify(state)));
+  assert.equal(restored.pending.userId,"123@lid");
+  assert.equal(recoverPass(restored,now+RESERVATION_MS,p=>p.userId==="123@lid"&&p.messageId==="wa"),false);
+  assert.equal(restored.tickets,0);
+});

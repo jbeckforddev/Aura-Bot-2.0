@@ -4,3 +4,5 @@
 - viewwaifu / vw: imagen y propietario de la variante consultada. winfo: todas las variantes y sus propietarios. La propiedad es por grupo.
 - Sakura Miku #171, legendaria, 8000 AuraCoins, imagen oficial de referencia: Art by KEI © Crypton Future Media, INC. www.piapro.net. Por defecto la carta es texto con enlace oficial; el envío de imagen requiere AURA_SAKURA_MIKU_IMAGE_AUTHORIZED=1 tras confirmar permiso para ese uso. Referencia de licencia: https://piapro.net/intl/en_for_creators.html.
 - Validar en WhatsApp con dos sockets, reinicio y usuarios LID; no desplegar solo por pasar auditoría estática.
+
+- Compras, mejoras y canjes ahora registran el ID de mensaje en una tabla de recibos de Aura.db, en la misma transacción que saldo y estado. Mensajes repetidos por otros sockets no repiten la mutación. Se guarda la identidad original de la reserva para conciliar recibos aunque se resuelva un LID más tarde.
