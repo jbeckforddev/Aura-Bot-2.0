@@ -8,6 +8,7 @@ import {
 	drawRandomCharacter,
 	drawRandomImage,
 	getGachaCharacters,
+  gachaImageAllowed,
 } from "../../core/gachaRuntime.ts";
 
 const RARITY_TRANSLATIONS: Record<string, TranslationKey> = {
@@ -25,7 +26,7 @@ export default {
 	description: t("gacha_rw_description"),
 	groupOnly: true,
 
-	async run(ctx: CommandContext) {
+	async run(ctx: CommandContext, commitDraw?: (messageId:string,characterId:string,imageId:number)=>boolean) {
 		const claimedCards = getGachaClaimedCards(ctx.from);
 		const claimedImages = new Map<string, Set<number>>();
 		const legacyClaimedCharacters = new Set<string>();
@@ -86,7 +87,7 @@ export default {
 
 		const sentMessage = await sendMessageWithRateLimit(
       ctx.sock, ctx.from,
-      { image: { url: image.url }, caption },
+      gachaImageAllowed(character.id) ? { image: { url: image.url }, caption } : { text: caption+"\nImagen oficial: https://piapro.net/intl/en_character.html" },
       { quoted: ctx.msg as import("baileys").WAMessage });
 
 		const messageId = sentMessage?.key?.id;
@@ -94,7 +95,9 @@ export default {
 			await ctx.reply(t("gacha_rw_save_failed")); return false;
 		}
 
-		saveGachaDraw(ctx.from, messageId, ctx.sender, character.id, image.id);
+		if(commitDraw) {
+      if(!commitDraw(messageId,character.id,image.id)) {await ctx.reply("Exploración interrumpida; esta carta no se puede reclamar.");return false;}
+    } else saveGachaDraw(ctx.from, messageId, ctx.sender, character.id, image.id);
     return true;
 	},
 };

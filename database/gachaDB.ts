@@ -180,6 +180,11 @@ export function saveGachaDraw(
     .run(groupId, messageId, userId, characterId, imageId, Date.now());
 }
 
+// Durable receipt retained after claim or expiration.
+export function hasGachaDraw(groupId:string,messageId:string,userId:string):boolean {
+  return Boolean(db_instance.prepare("SELECT 1 FROM GachaDraws WHERE group_id=? AND message_id=? AND user_id=?").get(groupId,messageId,userId));
+}
+
 export function getLastGachaDrawAt(
   groupId: string,
   userId: string,

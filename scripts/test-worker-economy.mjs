@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { WORKERS, readWorkers, newWorker, interval, settleWorkers, improveWorker, upgradeCost, MAX_CYCLES, MAX_TICKETS, workerDrawAllowed } from "../core/workerEconomy.ts";
+import { WORKERS, readWorkers, newWorker, interval, settleWorkers, improveWorker, upgradeCost, MAX_CYCLES, MAX_TICKETS, workerDrawAllowed, reservePass, recoverPass, RESERVATION_MS } from "../core/workerEconomy.ts";
 test("payout once; multiple sockets observe same stored next timestamp",()=>{
   const now=1000000000;
   const s=readWorkers(null);s.roster.minero=newWorker("minero",now);
@@ -36,4 +36,34 @@ test("worker cannot bypass group restrictions on roll or claim",()=>{
   assert.equal(workerDrawAllowed(["c"],[],names),false);
   assert.equal(workerDrawAllowed([],["GACHA"],names),false);
   assert.equal(workerDrawAllowed(["ping"],["nsfw"],names),true);
+});
+
+test("reservation survives restart and refunds only once after expiry without receipt",()=>{
+  const now=1000000000;
+  let s=readWorkers({tickets:1});
+  assert.equal(reservePass(s,"token","group",now),true);
+  assert.equal(reservePass(s,"other","group",now+1),false);
+  s=readWorkers(JSON.parse(JSON.stringify(s)));
+  assert.equal(recoverPass(s,now+RESERVATION_MS-1,()=>false),false);
+  assert.equal(recoverPass(s,now+RESERVATION_MS,()=>false),true);
+  assert.equal(s.tickets,1);
+  assert.equal(recoverPass(s,now+RESERVATION_MS,()=>false),false);
+});
+test("durable gacha receipt suppresses refund; stale token cannot refund new reservation",()=>{
+  const now=1000000000,s=readWorkers({tickets:2});
+  reservePass(s,"one","group",now);s.pending.messageId="wa";
+  assert.equal(recoverPass(s,now+RESERVATION_MS,p=>p.messageId==="wa"),false);
+  assert.equal(s.tickets,1);assert.equal(s.pending,undefined);
+  reservePass(s,"two","group",now+RESERVATION_MS);
+  assert.equal(recoverPass(s,now+RESERVATION_MS,()=>false,"one"),false);
+  assert.equal(s.tickets,0);
+});
+test("pending pass occupies one slot and refund preserves cap",()=>{
+  const now=1000000000,s=readWorkers({tickets:5});
+  reservePass(s,"one","group",now);
+  s.roster.explorador=newWorker("explorador",now);
+  const due=s.roster.explorador.next;
+  assert.equal(settleWorkers(s,due).tickets,0);
+  assert.equal(recoverPass(s,due,()=>false),true);
+  assert.equal(s.tickets,5);
 });

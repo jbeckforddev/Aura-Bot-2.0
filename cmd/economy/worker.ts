@@ -1,20 +1,48 @@
+import { randomUUID } from "node:crypto";
+import { hasGachaDraw, saveGachaDraw } from "../../database/gachaDB.ts";
 import type { CommandContext } from "../../types/index.d.ts";
 import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/economyRuntime.ts";
 import { withEconomyTransaction } from "../../database/AuraDB.ts";
-import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed } from "../../core/workerEconomy.ts";
+import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
 
 const frame=(title:string,lines:string[])=>["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ "+title,"╰━━━━━━━━━━━━⬣",...lines.map(x=>"┃ "+x),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
 function remaining(ms:number){const m=Math.max(0,Math.ceil(ms/60000));return Math.floor(m/60)+"h "+m%60+"m";}
+function receipt(ctx:CommandContext,p:WorkerPending):boolean {
+  return Boolean(p.messageId&&hasGachaDraw(p.group,p.messageId,ctx.sender));
+}
+function editReservation(ctx:CommandContext,token:string,edit:(state:ReturnType<typeof readWorkers>)=>boolean):boolean {
+  return withEconomyTransaction(ctx.sender,()=>{
+    const user=economyUser(ctx),state=readWorkers(user.workerEconomy);
+    if(state.pending?.token!==token) return false;
+    const result=edit(state);
+    if(result) saveEconomy(ctx,ctx.sender,{...user,workerEconomy:state});
+    return result;
+  });
+}
+function commitDraw(ctx:CommandContext,token:string,messageId:string,characterId:string,imageId:number):boolean {
+  // Store the real WhatsApp ID before the gacha receipt so crash recovery can reconcile it.
+  if(!editReservation(ctx,token,state=>{
+    if(!state.pending||Date.now()>=state.pending.until||state.pending.messageId) return false;
+    state.pending.messageId=messageId;return true;
+  })) return false;
+  return editReservation(ctx,token,state=>{
+    if(!state.pending||state.pending.messageId!==messageId||Date.now()>=state.pending.until) return false;
+    saveGachaDraw(ctx.from,messageId,ctx.sender,characterId,imageId);
+    delete state.pending;
+    return true;
+  });
+}
 function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string){
   return withEconomyTransaction(ctx.sender,()=>{
     const now=Date.now();
     const user=economyUser(ctx);
     const state=readWorkers(user.workerEconomy);
+    const refunded=recoverPass(state,now,p=>receipt(ctx,p));
     const payout=settleWorkers(state,now);
     let balance=user.bolsillo+payout.coins;
-    let note="";
-    let redeemed=false;
+    let note=refunded?"Pase recuperado de una operación interrumpida.":"";
+    let token:string|undefined;
     if(action==="comprar"){
       if(!isKind(kind)) note="Trabajador desconocido.";
       else if(state.roster[kind]) note="Ya tienes ese trabajador.";
@@ -33,16 +61,15 @@ function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string){
         }
       }
     }else if(action==="canjear"){
-      if(state.tickets<1) note="No tienes pases de exploración.";
+      if(state.pending) note="Ya hay una exploración en proceso; inténtalo cuando termine.";
+      else if(state.tickets<1) note="No tienes pases de exploración.";
       else if(now-state.lastRedeem<REDEEM_DELAY) note="Espera un minuto entre exploraciones.";
-      else {state.tickets--;state.lastRedeem=now;redeemed=true;}
-    }else if(action==="reembolso"){
-      state.tickets=Math.min(MAX_TICKETS,state.tickets+1);
+      else {const id=randomUUID();if(reservePass(state,id,ctx.from,now)) token=id;}
     }
     if(!Number.isSafeInteger(balance)||balance<0) throw new Error("Saldo fuera de rango.");
     saveEconomy(ctx,ctx.sender,{...user,bolsillo:balance,coins:balance,workerEconomy:state});
     if(payout.xp>0) addEconomyXp(ctx.sender,payout.xp);
-    return {state,payout,balance,note,redeemed,now};
+    return {state,payout,balance,note,token,now};
   });
 }
 export default {
@@ -70,11 +97,13 @@ export default {
     }
     try{
       const result=mutate(ctx,action,kind,upgrade);
-      const {state,payout,balance,note,redeemed,now}=result;
-      if(redeemed){
-        // Reuse exactly the normal draw/claim flow; no direct ownership grants.
+      const {state,payout,balance,note,token,now}=result;
+      if(token){
         let sent=false;
-        try {sent=(await rollWaifu.run(ctx))===true;} finally {if(!sent) mutate(ctx,"reembolso","","");}
+        try {sent=(await rollWaifu.run(ctx,(id,c,i)=>commitDraw(ctx,token,id,c,i)))===true;}
+        finally {
+          if(!sent) editReservation(ctx,token,s=>{recoverPass(s,Date.now(),p=>receipt(ctx,p),token);return true;});
+        }
         if(sent) return ctx.reply(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim.","Pases restantes al canjear: "+state.tickets]));
         return;
       }

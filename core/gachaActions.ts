@@ -5,7 +5,7 @@ import { getGachaOwnership } from "../database/gachaDB.ts";
 import { economyTarget } from "./economyRuntime.ts";
 import { getTargetJids } from "./groupUtils.ts";
 import { formatMoney } from "./economyConfig.ts";
-import { getGachaCharacters, type GachaCharacter } from "./gachaRuntime.ts";
+import { getGachaCharacters, gachaImageAllowed, type GachaCharacter } from "./gachaRuntime.ts";
 import {
   acceptTrade, deleteFavorite, deleteOwnedCard, getFavorite, getClaimMessage, favoriteRankings,
   giveCards, imageKey, listOwned, listSales, makeTrade, purchaseCard,
@@ -146,6 +146,7 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
         ].join("\n");
         if(action==="wimage") {
           if(!chosen) throw new Error("Este personaje no tiene imágenes válidas.");
+          if(!gachaImageAllowed(c.id)) return reply(ctx,text+"\nImagen oficial: https://piapro.net/intl/en_character.html",mentions);
           try { return await ctx.reply({image:{url:chosen.url},caption:text,mentions}); }
           catch { return reply(ctx,text+"\nImagen no disponible temporalmente.",mentions); }
         }

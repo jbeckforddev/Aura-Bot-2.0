@@ -9,7 +9,21 @@ export const UPGRADES = ["velocidad","produccion","seguridad"] as const;
 export type WorkerKind = keyof typeof WORKERS;
 export type Upgrade = typeof UPGRADES[number];
 export type Worker = { velocidad: number; produccion: number; seguridad: number; next: number };
-export type WorkerState = { roster: Partial<Record<WorkerKind,Worker>>; tickets: number; lastRedeem: number };
+export type WorkerPending = { token:string; group:string; until:number; messageId?:string };
+export type WorkerState = { roster: Partial<Record<WorkerKind,Worker>>; tickets: number; lastRedeem: number; pending?:WorkerPending };
+export const RESERVATION_MS = 5*60000;
+export function reservePass(state:WorkerState,token:string,group:string,now:number):boolean {
+  if(state.pending||state.tickets<1||now-state.lastRedeem<REDEEM_DELAY) return false;
+  state.tickets--; state.lastRedeem=now; state.pending={token,group,until:now+RESERVATION_MS}; return true;
+}
+export function recoverPass(state:WorkerState,now:number,hasDraw:(p:WorkerPending)=>boolean,token?:string):boolean {
+  const p=state.pending;
+  if(!p||(token===undefined?now<p.until:p.token!==token)) return false;
+  const refund=!hasDraw(p);
+  if(refund) state.tickets=Math.min(MAX_TICKETS,state.tickets+1);
+  delete state.pending;
+  return refund;
+}
 export const MAX_TICKETS = 5;
 export const MAX_CYCLES = 8;
 export const REDEEM_DELAY = 60000;
@@ -40,7 +54,9 @@ export function readWorkers(raw:unknown):WorkerState {
   }
   const tickets=Number(data.tickets);
   const lastRedeem=Number(data.lastRedeem);
-  return {roster,tickets:Number.isSafeInteger(tickets)?Math.min(MAX_TICKETS,Math.max(0,tickets)):0,lastRedeem:Number.isSafeInteger(lastRedeem)&&lastRedeem>=0?lastRedeem:0};
+  const p=data.pending as WorkerPending|undefined;
+  const pending=p && typeof p.token==="string" && typeof p.group==="string" && Number.isSafeInteger(p.until) && p.until>0 && (p.messageId===undefined||typeof p.messageId==="string") ? {...p}:undefined;
+  return {roster,tickets:Number.isSafeInteger(tickets)?Math.min(MAX_TICKETS,Math.max(0,tickets)):0,lastRedeem:Number.isSafeInteger(lastRedeem)&&lastRedeem>=0?lastRedeem:0,...(pending?{pending}:{})};
 }
 export function settleWorkers(state:WorkerState,now:number) {
   let coins=0,xp=0,tickets=0;
@@ -53,7 +69,7 @@ export function settleWorkers(state:WorkerState,now:number) {
     coins+=Math.floor(WORKERS[kind].coins*factor)*cycles;
     xp+=Math.floor(WORKERS[kind].xp*factor)*cycles;
     const generated=WORKERS[kind].tickets*cycles;
-    const added=Math.min(generated,MAX_TICKETS-state.tickets);
+    const added=Math.min(generated,Math.max(0,MAX_TICKETS-state.tickets-(state.pending?1:0)));
     state.tickets+=added; tickets+=added;
     w.next+=elapsed*period;
   }

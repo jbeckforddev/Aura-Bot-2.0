@@ -109,6 +109,9 @@ export function getGachaCatalogStats() {
   return { characters: CHARACTERS.length, series: series.size };
 }
 
+export function gachaImageAllowed(characterId:string):boolean {
+  return characterId !== "Sakura Miku" || process.env.AURA_SAKURA_MIKU_IMAGE_AUTHORIZED === "1";
+}
 export function getGachaCharacters(): GachaCharacter[] {
   return CHARACTERS;
 }
