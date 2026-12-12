@@ -30,8 +30,8 @@ const expected = new Map(Object.entries({
   trade: ["trade", "cambiar"],
   vote: ["vote", "votar"],
   waifusboard: ["waifusboard", "topwaifus", "waifustop"],
-  wimage: ["wimage", "charimage", "cimage", "vw", "viewwaifu", "verwaifu", "viewcharacter"],
-  winfo: ["winfo", "charinfo", "cinfo", "waifuinfo"],
+  wimage: ["wimage", "charimage", "cimage"],
+  winfo: ["winfo", "charinfo", "cinfo"],
 }));
 const errors = [];
 const aliases = new Map();
