@@ -1,3 +1,4 @@
+import { canGrantGlobalCoins } from "./core/globalCoinOwnerPolicy.ts";
 import { hasVideoMute, isVideoMessage } from "./core/muteVideo.mjs";
 import chalk from "chalk";
 import { LRUCache } from "lru-cache";
@@ -1133,6 +1134,7 @@ async function handleMessageInternal(
       usedPrefix,
       modPrefix,
       isOwner,
+      canGrantGlobalCoins: cmdName === "addcoins" && canGrantGlobalCoins(senderRoles.owner,[sender,rawSenderLid],globalThis.DEFAULT_USER_ROLES),
       isCoOwner,
       isMod,
       isPremium,

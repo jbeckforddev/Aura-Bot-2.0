@@ -24,6 +24,8 @@ jobs:
         run: node --experimental-strip-types --test scripts/test-group-goodbye.mjs
       - name: Probar progresión y pagos de trabajadores
         run: node --experimental-strip-types --test scripts/test-worker-economy.mjs
+      - name: Probar autorización exclusiva de owners globales para Addcoins
+        run: node --experimental-strip-types --test scripts/test-global-coin-owner.mjs
       - name: Probar recibos y transacciones Worker con SQLite aislado
         run: node --test scripts/test-worker-sql.mjs
       - name: Instalar analizador aislado

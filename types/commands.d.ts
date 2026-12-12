@@ -38,6 +38,8 @@ export interface CommandContext {
   usedPrefix: string | null;
   modPrefix: string;
   isOwner: boolean;
+  /** Restricted to globally configured owners; never inferred from socket ownership. */
+  canGrantGlobalCoins?: boolean;
   isCoOwner: boolean;
   isMod: boolean;
   isPremium: boolean;

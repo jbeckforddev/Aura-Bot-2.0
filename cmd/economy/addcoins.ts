@@ -6,11 +6,11 @@ import { withEconomyTransaction, recordEconomyGrant } from "../../database/AuraD
 export default {
   name: ["addcoins"],
   category: "economy",
-  description: "Añade monedas al bolsillo de un usuario (solo owner).",
+  description: "Añade monedas al bolsillo de un usuario (solo owner global).",
   ownerOnly: true,
   groupOnly: true,
   async run(ctx: CommandContext) {
-    if (!ctx.isOwner || !ctx.isGroup) return ctx.reply("Solo el owner puede utilizar este comando en grupos.");
+    if (ctx.canGrantGlobalCoins !== true || !ctx.isOwner || !ctx.isGroup) return ctx.reply("╭〔 🔒 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ Comando exclusivo de owners globales autorizados.\n╰━━━━━━━━━━━━⬣");
     const prefix = ctx.usedPrefix || ctx.prefix || ".";
     const args = ctx.args.filter(x => !/^@\d{5,25}(?:@(?:lid|s\.whatsapp\.net))?$/.test(x));
     const targets = getTargetJids(ctx);
