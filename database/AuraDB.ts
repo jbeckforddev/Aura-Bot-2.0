@@ -1346,20 +1346,30 @@ export function recordWorkerOperation(operation:string,actor:string,action:strin
 }
 
 // Serialize new economy mutations on Aura.db and discard stale user snapshots.
-export function withEconomyTransaction<T>(jid: string, action: () => T): T {
-  const keys = new Set<string>([jid, normalizeJid(jid)]);
-  const clear = () => { for (const key of keys) invalidateUserDbCache(key); };
+export function sameEconomyAccount(first:string,second:string):boolean {
+  if(first===second) return true;
+  const a=getUserRow(first), b=getUserRow(second);
+  return Boolean(a&&b&&((a.jid&&a.jid===b.jid)||(a.lid&&a.lid===b.lid)));
+}
+
+export function withEconomyTransactions<T>(jids:readonly string[],action:()=>T):T {
+  const keys = new Set<string>(jids.flatMap(jid=>[jid,normalizeJid(jid)]));
+  const clear=()=>{for(const key of keys) invalidateUserDbCache(key);};
   try {
-    return db_instance.transaction(() => {
-      const row = getUserRow(jid);
-      if (row?.jid) keys.add(row.jid);
-      if (row?.lid) keys.add(row.lid);
+    return db_instance.transaction(()=>{
+      for(const jid of jids){
+        const row=getUserRow(jid);
+        if(row?.jid) keys.add(row.jid);
+        if(row?.lid) keys.add(row.lid);
+      }
       clear();
       return action();
     }).immediate();
-  } finally {
-    clear();
-  }
+  } finally { clear(); }
+}
+
+export function withEconomyTransaction<T>(jid:string,action:()=>T):T {
+  return withEconomyTransactions([jid],action);
 }
 
 export const db: IDatabase = {

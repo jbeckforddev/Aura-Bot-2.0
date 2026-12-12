@@ -4,6 +4,8 @@ import {
   saveEconomy,
   formatMoney,
 } from "./economyRuntime.ts";
+import { withEconomyTransaction, recordWorkerOperation } from "../database/AuraDB.ts";
+import { validWalletAmount } from "./economyAmounts.ts";
 import { cooldownText } from "./economyConfig.ts";
 import { economyTexts } from "./economyTexts.ts";
 import type { CommandContext } from "../types/commands.d.ts";
@@ -35,22 +37,27 @@ export function createEconomyActivity(options: ActivityOptions) {
     category: "economy",
     description: options.description,
     async run(ctx: CommandContext) {
-      const user = economyUser(ctx);
-      const now = Date.now();
-      const last = Number(user[lastKey] ?? 0);
-      if (last && now - last < options.cooldown) {
-        return ctx.reply(
-          `⏳ Estás cansado. Vuelve en *${cooldownText(options.cooldown - (now - last))}*.`,
-        );
-      }
-
-      const xp = randomBetween(options.xp);
-      const success = Math.random() > 0.3;
-      const reward = success ? randomBetween(options.reward) : 0;
-      user[lastKey] = now;
-      user.bolsillo += reward;
-      saveEconomy(ctx, ctx.sender, user);
-      addEconomyXp(ctx.sender, xp);
+      const id=ctx.msg.key?.id;
+      if(!id) return ctx.reply("No se pudo identificar la operación.");
+      const result=withEconomyTransaction(ctx.sender,()=>{
+        const user=economyUser(ctx);
+        const now=Date.now();
+        const last=Number(user[lastKey]??0);
+        if(last&&now-last<options.cooldown) return {status:"cooldown" as const,remaining:options.cooldown-(now-last)};
+        const xp=randomBetween(options.xp),success=Math.random()>0.3;
+        const reward=success?randomBetween(options.reward):0;
+        if(!validWalletAmount(user.bolsillo)||!validWalletAmount(user.bolsillo+reward)) return {status:"invalid" as const};
+        if(!recordWorkerOperation(ctx.from+":"+id,ctx.sender,key)) return {status:"duplicate" as const};
+        user[lastKey]=now;
+        user.bolsillo+=reward;user.coins=user.bolsillo;
+        saveEconomy(ctx,ctx.sender,user);
+        addEconomyXp(ctx.sender,xp);
+        return {status:"ok" as const,user,xp,success,reward};
+      });
+      if(result.status==="cooldown") return ctx.reply("⏳ Estás cansado. Vuelve en *"+cooldownText(result.remaining)+"*.");
+      if(result.status==="duplicate") return ctx.reply("Esta actividad ya fue registrada.");
+      if(result.status==="invalid") return ctx.reply("Saldo fuera de rango.");
+      const {user,xp,success,reward}=result;
 
       const configuredTexts = (
         economyTexts as Record<

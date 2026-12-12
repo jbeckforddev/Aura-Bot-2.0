@@ -13,7 +13,7 @@ const begin=source.indexOf("export function recordEconomyGrant(");
 const end=source.indexOf("export const db: IDatabase",begin);
 assert.ok(begin>=0&&end>begin);
 const js=stripTypeScriptTypes(source.slice(begin,end)).replace(/^export /gm,"");
-const bind=new Function("db_instance","normalizeJid","getUserRow","invalidateUserDbCache",js+"\nreturn {recordEconomyGrant,recordWorkerOperation,withEconomyTransaction};");
+const bind=new Function("db_instance","normalizeJid","getUserRow","invalidateUserDbCache",js+"\nreturn {recordEconomyGrant,recordWorkerOperation,withEconomyTransaction,withEconomyTransactions,sameEconomyAccount};");
 function open(path) {
   const sql=new DatabaseSync(path);
   sql.exec("PRAGMA busy_timeout=2000; PRAGMA journal_mode=WAL;");
@@ -92,4 +92,29 @@ test("grant rollback removes receipt as well as balance mutation",t=>{
   assert.equal(wallet(b).coins,100000);
   assert.equal(grant(b,"group:m4",50000),true);
   assert.equal(wallet(a).coins,150000);
+});
+
+test("same-account transfer rejected across JID and LID; both caches invalidated",t=>{
+  const {a}=fixture(t);
+  a.api.withEconomyTransactions([user,lid],()=>{
+    assert.equal(a.api.sameEconomyAccount(user,lid),true);
+    assert.equal(a.api.sameEconomyAccount(user,"other@s.whatsapp.net"),false);
+  });
+  assert.ok(a.cleared.includes(user)&&a.cleared.includes(lid));
+});
+test("two-user transfer rolls back both sides and receipt on failure",t=>{
+  const {a,b}=fixture(t);
+  const other="789@s.whatsapp.net";
+  a.sql.prepare("INSERT INTO users VALUES(?,?,?,?)").run(other,"987@lid",20000,0);
+  const transfer=(fail)=>a.api.withEconomyTransactions([user,other],()=>{
+    assert.equal(a.api.recordWorkerOperation("group:pay",user,"pay"),true);
+    a.sql.prepare("UPDATE users SET coins=coins-? WHERE jid=?").run(10000,user);
+    if(fail) throw Error("failure after debit");
+    a.sql.prepare("UPDATE users SET coins=coins+? WHERE jid=?").run(10000,other);
+  });
+  assert.throws(()=>transfer(true),/failure after debit/);
+  assert.equal(wallet(b).coins,100000);
+  transfer(false);
+  assert.equal(wallet(b).coins,90000);
+  assert.equal(b.sql.prepare("SELECT coins FROM users WHERE jid=?").get(other).coins,30000);
 });
