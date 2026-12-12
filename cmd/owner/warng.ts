@@ -13,6 +13,9 @@ const STORAGE_PATH = join(process.cwd(), "data", "globalWarns.json");
 const MAX_WARNS = 3;
 const BAN_NOTICE_COOLDOWN_MS = 60_000;
 const DOUBLE_WARN_GUARD_MS = 8_000;
+const LID_LOOKUP_TIMEOUT_MS = 1_500;
+const GROUP_FETCH_TIMEOUT_MS = 6_000;
+const SEND_MSG_TIMEOUT_MS = 9_000;
 
 export interface GlobalWarnEntry {
   reason: string;
@@ -72,6 +75,42 @@ const doubleWarnGuard = (gWarn.__auraGlobalWarnDoubleGuard ??= new LRUCache<
   max: 1_000,
   ttl: DOUBLE_WARN_GUARD_MS,
 }));
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label = "timeout",
+): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(label)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+
+function isSocketReady(
+  sock: ExtendedWASocket | undefined | null,
+): sock is ExtendedWASocket {
+  if (
+    !sock ||
+    (sock as any).isClosed ||
+    (sock as any).isClosing ||
+    !sock.user?.id
+  ) {
+    return false;
+  }
+  const ws = (sock as any).ws;
+  if (!ws) return true;
+  if (typeof ws.isOpen === "boolean") return ws.isOpen;
+  if (typeof ws.readyState === "number") return ws.readyState === 1;
+  if (typeof ws.socket?.readyState === "number") {
+    return ws.socket.readyState === 1;
+  }
+  return true;
+}
 
 function cleanDigits(val: unknown): string {
   return String(val || "")
@@ -281,9 +320,9 @@ function collectActiveSockets(
 
   for (const item of rawList) {
     const s = (item?.sock ?? item) as ExtendedWASocket | undefined;
-    if (!s || (s as any).isClosed || !s.user?.id) continue;
-    const key = String(s.user.id).split(":")[0];
-    if (seen.has(key)) continue;
+    if (!isSocketReady(s)) continue;
+    const key = String(s.user?.id || "").split(":")[0];
+    if (!key || seen.has(key)) continue;
     seen.add(key);
     unique.push(s);
   }
@@ -355,23 +394,13 @@ function matchParticipant(
   };
 }
 
-async function fetchGroupsForSocket(
+function readCachedGroupsForSocket(
   sock: ExtendedWASocket,
   db: any,
-): Promise<Array<[string, any]>> {
-  try {
-    if (typeof (sock as any).groupFetchAllParticipating === "function") {
-      const all = await (sock as any).groupFetchAllParticipating();
-      if (all && typeof all === "object") {
-        const entries = Object.entries(all).filter(([jid]) =>
-          jid.endsWith("@g.us"),
-        );
-        if (entries.length > 0) return entries;
-      }
-    }
-  } catch {}
+): Array<[string, any]> {
+  const out: Array<[string, any]> = [];
+  if (!GROUP_METADATA_CACHE) return out;
 
-  const fallback: Array<[string, any]> = [];
   try {
     const botJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : "";
     const botRec = botJid ? db?.getBot?.(botJid) : null;
@@ -379,19 +408,62 @@ async function fetchGroupsForSocket(
       ? botRec.groups
       : [];
 
-    for (const gJid of knownGroups) {
-      if (!gJid || !gJid.endsWith("@g.us")) continue;
-      let meta = GROUP_METADATA_CACHE?.get?.(gJid);
-      if (!meta) {
-        try {
-          meta = await sock.groupMetadata(gJid);
-        } catch {}
+    if (knownGroups.length > 0) {
+      for (const gJid of knownGroups) {
+        if (!gJid || !gJid.endsWith("@g.us")) continue;
+        const meta = GROUP_METADATA_CACHE.get(gJid);
+        if (meta) out.push([gJid, meta]);
       }
-      if (meta) fallback.push([gJid, meta]);
+      return out;
     }
   } catch {}
 
-  return fallback;
+  const botDigits = cleanDigits(sock.user?.id);
+  const botLidDigits = cleanDigits((sock.user as any)?.lid);
+
+  for (const [gJid, meta] of GROUP_METADATA_CACHE.entries()) {
+    if (!gJid.endsWith("@g.us") || !meta) continue;
+    const participants: any[] = Array.isArray((meta as any).participants)
+      ? (meta as any).participants
+      : [];
+    const botInGroup = participants.some((p) => {
+      const idD = cleanDigits(p?.id);
+      const lidD = cleanDigits(p?.lid);
+      const phoneD = cleanDigits(p?.phoneNumber);
+      return (
+        (botDigits && (idD === botDigits || phoneD === botDigits)) ||
+        (botLidDigits && (idD === botLidDigits || lidD === botLidDigits))
+      );
+    });
+    if (botInGroup) out.push([gJid, meta]);
+  }
+
+  return out;
+}
+
+async function fetchGroupsForSocketFast(
+  sock: ExtendedWASocket,
+  db: any,
+): Promise<Array<[string, any]>> {
+  if (!isSocketReady(sock)) return [];
+
+  if (typeof (sock as any).groupFetchAllParticipating === "function") {
+    try {
+      const all = await withTimeout<Record<string, any>>(
+        (sock as any).groupFetchAllParticipating(),
+        GROUP_FETCH_TIMEOUT_MS,
+        "groupFetchAllParticipating timeout",
+      );
+      if (all && typeof all === "object") {
+        const entries = Object.entries(all).filter(([jid]) =>
+          jid.endsWith("@g.us"),
+        );
+        if (entries.length > 0) return entries;
+      }
+    } catch {}
+  }
+
+  return readCachedGroupsForSocket(sock, db);
 }
 
 async function resolveTargetAndAllSharedGroups(
@@ -433,29 +505,43 @@ async function resolveTargetAndAllSharedGroups(
 
   const sockets = collectActiveSockets(currentSock);
 
-  for (const s of sockets) {
-    try {
-      if (pnJid && !lidJid) {
-        const mappedLid =
-          await s.signalRepository?.lidMapping?.getLIDForPN?.(pnJid);
-        if (mappedLid) {
-          const d = cleanDigits(mappedLid);
-          if (d) lidJid = `${d}@lid`;
-        }
-      }
-      if (lidJid && !pnJid) {
-        const mappedPn =
-          await (s.signalRepository?.lidMapping as any)?.getPNForLID?.(lidJid);
-        if (mappedPn) {
-          const d = cleanDigits(mappedPn);
-          if (d) {
-            pnJid = `${d}@s.whatsapp.net`;
-            phone = d;
+  await Promise.allSettled(
+    sockets.map(async (s) => {
+      try {
+        if (pnJid && !lidJid && s.signalRepository?.lidMapping?.getLIDForPN) {
+          const mappedLid = await withTimeout(
+            Promise.resolve(
+              s.signalRepository.lidMapping.getLIDForPN(pnJid),
+            ),
+            LID_LOOKUP_TIMEOUT_MS,
+          );
+          if (mappedLid && !lidJid) {
+            const d = cleanDigits(mappedLid);
+            if (d) lidJid = `${d}@lid`;
           }
         }
-      }
-    } catch {}
-  }
+        if (
+          lidJid &&
+          !pnJid &&
+          (s.signalRepository?.lidMapping as any)?.getPNForLID
+        ) {
+          const mappedPn = await withTimeout(
+            Promise.resolve(
+              (s.signalRepository?.lidMapping as any).getPNForLID(lidJid),
+            ),
+            LID_LOOKUP_TIMEOUT_MS,
+          );
+          if (mappedPn && !pnJid) {
+            const d = cleanDigits(mappedPn);
+            if (d) {
+              pnJid = `${d}@s.whatsapp.net`;
+              phone = d;
+            }
+          }
+        }
+      } catch {}
+    }),
+  );
 
   try {
     const lookupKey = pnJid || lidJid || "";
@@ -493,7 +579,7 @@ async function resolveTargetAndAllSharedGroups(
     const fetchedSettled = await Promise.allSettled(
       sockets.map(async (s) => ({
         sock: s,
-        groups: await fetchGroupsForSocket(s, db),
+        groups: await fetchGroupsForSocketFast(s, db),
       })),
     );
 
@@ -503,7 +589,7 @@ async function resolveTargetAndAllSharedGroups(
     }> = [];
 
     for (const item of fetchedSettled) {
-      if (item.status === "fulfilled") {
+      if (item.status === "fulfilled" && item.value.groups.length > 0) {
         fetchedBySocket.push(item.value);
       }
     }
@@ -516,7 +602,10 @@ async function resolveTargetAndAllSharedGroups(
         try {
           const curMeta =
             GROUP_METADATA_CACHE?.get?.(currentChatJid) ||
-            (await currentSock.groupMetadata(currentChatJid));
+            (await withTimeout(
+              currentSock.groupMetadata(currentChatJid),
+              4_000,
+            ));
           if (curMeta) {
             fetchedBySocket.unshift({
               sock: currentSock,
@@ -527,7 +616,11 @@ async function resolveTargetAndAllSharedGroups(
       }
     }
 
-    const absorbParticipantIdentity = (pId: string, pLid: string, pPhone: string) => {
+    const absorbParticipantIdentity = (
+      pId: string,
+      pLid: string,
+      pPhone: string,
+    ) => {
       if (!lidJid && (pLid || pId.endsWith("@lid"))) {
         const d = cleanDigits(pLid || pId);
         if (d) {
@@ -574,7 +667,10 @@ async function resolveTargetAndAllSharedGroups(
           const res = matchParticipant(p, matchSet);
           if (!res.matched) continue;
           const mentionJid =
-            res.pId || pnJid || lidJid || (phone ? `${phone}@s.whatsapp.net` : trimmed);
+            res.pId ||
+            pnJid ||
+            lidJid ||
+            (phone ? `${phone}@s.whatsapp.net` : trimmed);
           sharedGroupMap.set(groupJid, {
             groupJid,
             groupName: String(meta?.subject || groupJid),
@@ -691,10 +787,17 @@ async function deliverSingleWarning(params: {
   latestReason: string;
   prefix: string;
 }): Promise<boolean> {
-  const { sock, destJid, mentionJid, messageText, record, latestReason, prefix } =
-    params;
+  const {
+    sock,
+    destJid,
+    mentionJid,
+    messageText,
+    record,
+    latestReason,
+    prefix,
+  } = params;
 
-  if ((sock as any).isClosed) return false;
+  if (!isSocketReady(sock)) return false;
 
   const mentions = mentionJid ? [mentionJid] : [];
   const bannerUrl = String(process.env.AURA_BANNER_URL || "").trim();
@@ -716,21 +819,29 @@ async function deliverSingleWarning(params: {
   }
 
   try {
-    await sock.sendMessage(destJid, {
-      text: messageText,
-      mentions,
-      contextInfo: {
-        mentionedJid: mentions,
-        externalAdReply,
-      },
-    } as any);
+    await withTimeout(
+      sock.sendMessage(destJid, {
+        text: messageText,
+        mentions,
+        contextInfo: {
+          mentionedJid: mentions,
+          externalAdReply,
+        },
+      } as any),
+      SEND_MSG_TIMEOUT_MS,
+      "send rich timeout",
+    );
     return true;
   } catch {
     try {
-      await sock.sendMessage(destJid, {
-        text: messageText,
-        mentions,
-      });
+      await withTimeout(
+        sock.sendMessage(destJid, {
+          text: messageText,
+          mentions,
+        }),
+        SEND_MSG_TIMEOUT_MS,
+        "send plain timeout",
+      );
       return true;
     } catch {
       return false;
@@ -975,32 +1086,31 @@ export default {
       syncUserBanInAuraDb(db, record, reason);
       await saveWarnDb(warnDb);
 
-      const lastSendBySocket = new Map<ExtendedWASocket, number>();
-      const waitSocketSlot = async (targetSock: ExtendedWASocket) => {
-        const prev = lastSendBySocket.get(targetSock) ?? 0;
-        const minGap = 1800 + Math.floor(Math.random() * 1200);
-        const waitMs = prev + minGap - Date.now();
-        if (waitMs > 0) {
-          await sleep(waitMs);
-        }
-        lastSendBySocket.set(targetSock, Date.now());
-      };
+      let progressMsg: any = null;
+      try {
+        progressMsg = await reply(
+          `╭〔 ⏳ ${fytBold("ENVIANDO ADVERTENCIA GLOBAL")} 〕⬣\n` +
+            `┃ • *Usuario:* \`${target.displayTag}\`\n` +
+            `┃ • *Nivel guardado:* \`${record.count}/${MAX_WARNS}\`\n` +
+            `┃ • *Destinos:* privado + \`${sharedGroups.length}\` grupo(s) en común...\n` +
+            `╰━━〔 ⚡ ${fytBold("AURA REED STAFF")} 〕━━⬣`,
+        );
+      } catch {}
 
-      let dmSent = false;
       const dmDestination =
         record.pnJid ||
         (record.phone ? `${record.phone}@s.whatsapp.net` : undefined) ||
         record.lidJid;
 
-      if (dmDestination) {
-        await waitSocketSlot(sock);
+      const dmTask = (async () => {
+        if (!dmDestination) return false;
         const dmText = buildSingleWarningMessage({
           record,
           mentionTag: target.displayTag,
           prefix,
           isPrivate: true,
         });
-        dmSent = await deliverSingleWarning({
+        return deliverSingleWarning({
           sock,
           destJid: dmDestination,
           mentionJid: dmDestination,
@@ -1009,54 +1119,78 @@ export default {
           latestReason: reason,
           prefix,
         });
+      })();
+
+      const groupsBySocket = new Map<ExtendedWASocket, SharedGroupTarget[]>();
+      for (const grp of sharedGroups) {
+        const list = groupsBySocket.get(grp.sock) || [];
+        list.push(grp);
+        groupsBySocket.set(grp.sock, list);
       }
 
       let notifiedGroups = 0;
       let failedGroups = 0;
 
-      for (let i = 0; i < sharedGroups.length; i++) {
-        const grp = sharedGroups[i];
-        await waitSocketSlot(grp.sock);
-        const mentionTag = cleanDigits(grp.mentionJid) || target.displayTag;
-        const grpText = buildSingleWarningMessage({
-          record,
-          mentionTag,
-          prefix,
-          isPrivate: false,
-        });
+      const groupWorkers = Array.from(groupsBySocket.entries()).map(
+        async ([targetSock, list]) => {
+          for (let i = 0; i < list.length; i++) {
+            const grp = list[i];
+            const mentionTag = cleanDigits(grp.mentionJid) || target.displayTag;
+            const grpText = buildSingleWarningMessage({
+              record,
+              mentionTag,
+              prefix,
+              isPrivate: false,
+            });
+            const ok = await deliverSingleWarning({
+              sock: targetSock,
+              destJid: grp.groupJid,
+              mentionJid: grp.mentionJid,
+              messageText: grpText,
+              record,
+              latestReason: reason,
+              prefix,
+            });
+            if (ok) notifiedGroups++;
+            else failedGroups++;
 
-        const ok = await deliverSingleWarning({
-          sock: grp.sock,
-          destJid: grp.groupJid,
-          mentionJid: grp.mentionJid,
-          messageText: grpText,
-          record,
-          latestReason: reason,
-          prefix,
-        });
+            if (i < list.length - 1) {
+              await sleep(1800 + Math.floor(Math.random() * 800));
+            }
+          }
+        },
+      );
 
-        if (ok) notifiedGroups++;
-        else failedGroups++;
-
-        if (i < sharedGroups.length - 1) {
-          await sleep(450);
-        }
-      }
+      const [dmSent] = await Promise.all([
+        dmTask,
+        Promise.allSettled(groupWorkers),
+      ]);
 
       void react(record.banned ? "🚫" : "⚠️").catch(() => undefined);
 
-      return reply(
+      const finalCard =
         `╭〔 ${record.banned ? "🚫" : "⚠️"} ${fytBold("ADVERTENCIA GLOBAL APLICADA")} 〕⬣\n` +
-          `┃ • *Usuario:* \`${target.displayTag}\`\n` +
-          `┃ • *Nivel:* \`${record.count}/${MAX_WARNS}\` ${record.banned ? "(BLOQUEADO GLOBALMENTE)" : ""}\n` +
-          `┃ • *Aplicada por:* ${staffName}\n` +
-          `┃ • *Privado (DM):* ${dmSent ? "✅ 1 aviso enviado" : "⚠️ No disponible"}\n` +
-          `┃ • *Grupos en común:* \`${notifiedGroups}/${sharedGroups.length}\`${failedGroups ? ` (${failedGroups} fallidos)` : ""}\n` +
-          `┃\n` +
-          `┃ 📋 *Sanciones acumuladas:*\n` +
-          `${formatHistoryLines(record.history)}\n` +
-          `╰━━〔 ⚡ ${fytBold("AURA REED STAFF")} 〕━━⬣`,
-      );
+        `┃ • *Usuario:* \`${target.displayTag}\`\n` +
+        `┃ • *Nivel:* \`${record.count}/${MAX_WARNS}\` ${record.banned ? "(BLOQUEADO GLOBALMENTE)" : ""}\n` +
+        `┃ • *Aplicada por:* ${staffName}\n` +
+        `┃ • *Privado (DM):* ${dmSent ? "✅ 1 aviso enviado" : "⚠️ No disponible"}\n` +
+        `┃ • *Grupos en común:* \`${notifiedGroups}/${sharedGroups.length}\`${failedGroups ? ` (${failedGroups} fallidos)` : ""}\n` +
+        `┃\n` +
+        `┃ 📋 *Sanciones acumuladas:*\n` +
+        `${formatHistoryLines(record.history)}\n` +
+        `╰━━〔 ⚡ ${fytBold("AURA REED STAFF")} 〕━━⬣`;
+
+      if (progressMsg?.key && typeof sock.sendMessage === "function") {
+        try {
+          await withTimeout(
+            sock.sendMessage(from, { text: finalCard, edit: progressMsg.key }),
+            SEND_MSG_TIMEOUT_MS,
+          );
+          return;
+        } catch {}
+      }
+
+      return reply(finalCard);
     } catch (error: unknown) {
       void react("❌").catch(() => undefined);
       const errMsg = error instanceof Error ? error.message : String(error);
