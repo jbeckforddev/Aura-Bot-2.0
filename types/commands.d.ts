@@ -38,7 +38,7 @@ export interface CommandContext {
   usedPrefix: string | null;
   modPrefix: string;
   isOwner: boolean;
-  /** Restricted to globally configured owners; never inferred from socket ownership. */
+  /** Requires the global database owner role, including setrole; not socket ownership. */
   canGrantGlobalCoins?: boolean;
   isCoOwner: boolean;
   isMod: boolean;
