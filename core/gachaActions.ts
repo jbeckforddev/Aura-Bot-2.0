@@ -1,5 +1,7 @@
 import type { CommandContext } from "../types/index.d.ts";
 import { randomInt } from "node:crypto";
+import { fytBold } from "./socketText.ts";
+import { getGachaOwnership } from "../database/gachaDB.ts";
 import { economyTarget } from "./economyRuntime.ts";
 import { getTargetJids } from "./groupUtils.ts";
 import { formatMoney } from "./economyConfig.ts";
@@ -119,24 +121,35 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
         const c=character(term);
         const chosen=image===null || image===-1 ? c.images[0] : c.images.find(img=>img.id===image);
         if(image!==null && image!==-1 && !c.images.some(img=>img.id===image)) throw new Error("Esa imagen no existe.");
-        const owners=listOwned(ctx.from).filter(row=>row.character_id===c.id && (image===null||imageKey(row.image_id)===image));
+        const variants=c.images.map(i=>({id:i.id,owner:getGachaOwnership(ctx.from,c.id,i.id)}));
+        const selected=image===null?variants:image===-1?variants.filter(v=>v.owner?.legacy).slice(0,1):variants.filter(v=>v.id===image);
+        if(image===-1&&!selected.length) throw new Error("No hay propiedad antigua para este personaje.");
         const votes=voteCount(ctx.from,c.id);
+        const free=variants.filter(v=>!v.owner).length;
+        const display=action==="wimage"&&image===null&&chosen?variants.filter(v=>v.id===chosen.id):selected;
+        const mentions=[...new Set(display.flatMap(v=>v.owner?[v.owner.user_id]:[]))];
         const text=[
-          "🎴 "+c.name,
-          "Serie: "+(c.source||"Sin serie"),
-          "Rareza: "+c.rarity,
-          "Tipo: "+c.type,
-          "Valor base: "+c.value,
-          "Votos del grupo: "+votes,
-          "Valor con votos: "+(c.value+votes*100),
-          "Imágenes disponibles: "+c.images.map(i=>"#"+i.id).join(", "),
-          "Reclamadas en este grupo: "+owners.length,
+          "╭〔 🎴 "+fytBold(c.name.toUpperCase())+" 〕━⬣",
+          "┃ Serie: "+(c.source||"Sin serie"),
+          "┃ Rareza: "+c.rarity,
+          "┃ Tipo: "+c.type,
+          "┃ Valor: "+formatMoney(c.value+votes*100,ctx),
+          "┃ Votos: "+votes,
+          "┃ Libres: "+free+"/"+variants.length,
+          "┃ Estado: "+(free===0?"Ocupado":free===variants.length?"Disponible":"Parcialmente ocupado"),
+          "╰━━━━━━━━━━━━⬣",
+          "╭〔 𝐏𝐑𝐎𝐏𝐈𝐄𝐃𝐀𝐃 〕⬣",
+          ...display.map(v=>"┃ #"+(v.owner?.legacy?"antiguo":v.id)+" · "+(v.owner?"Ocupada por "+tag(v.owner.user_id):"Libre")),
+          ...(action==="wimage"&&image===null?["┃ Todas las variantes: "+suffix(ctx,"winfo")+" "+c.name]:[]),
+          ...(c.name==="Sakura Miku"?["┃ Art by KEI © Crypton Future Media, INC. www.piapro.net"]:[]),
+          "╰━━━━━━━━━━━━⬣",
         ].join("\n");
         if(action==="wimage") {
           if(!chosen) throw new Error("Este personaje no tiene imágenes válidas.");
-          return ctx.reply({image:{url:chosen.url},caption:text});
+          try { return await ctx.reply({image:{url:chosen.url},caption:text,mentions}); }
+          catch { return reply(ctx,text+"\nImagen no disponible temporalmente.",mentions); }
         }
-        return reply(ctx,text);
+        return reply(ctx,text,mentions);
       }
       case "gtop":
       case "htop":

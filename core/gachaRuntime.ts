@@ -88,7 +88,7 @@ function loadCharacters(): GachaCharacter[] {
         rarity: normalizeRarity(character.rarity),
         type: String(character.type || "Sin tipo"),
         source:
-          typeof character.source === "string" ? character.source.trim() : "",
+          typeof (character.source ?? character.sourge) === "string" ? String(character.source ?? character.sourge).trim() : "",
         value: Number.isFinite(Number(character.value))
           ? Number(character.value)
           : 0,

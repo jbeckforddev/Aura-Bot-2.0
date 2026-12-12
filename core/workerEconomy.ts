@@ -1,0 +1,62 @@
+// Pure worker progression; timestamps are persisted, not scheduled per socket.
+export const WORKERS = {
+  minero: { label: "⛏️ Minero", cost: 30000, minutes: 180, coins: 6000, xp: 15, tickets: 0, upgrades: ["Transporte", "Excavadora", "Blindaje"] },
+  hacker: { label: "💻 Hacker", cost: 35000, minutes: 120, coins: 2500, xp: 90, tickets: 0, upgrades: ["Procesador", "Servidor", "Cifrado"] },
+  recolector: { label: "🎒 Recolector", cost: 20000, minutes: 240, coins: 4500, xp: 50, tickets: 0, upgrades: ["Mochila", "Herramientas", "Radar"] },
+  explorador: { label: "🎴 Explorador", cost: 45000, minutes: 480, coins: 1500, xp: 25, tickets: 1, upgrades: ["Mapa", "Brújula", "Equipo"] },
+} as const;
+export const UPGRADES = ["velocidad","produccion","seguridad"] as const;
+export type WorkerKind = keyof typeof WORKERS;
+export type Upgrade = typeof UPGRADES[number];
+export type Worker = { velocidad: number; produccion: number; seguridad: number; next: number };
+export type WorkerState = { roster: Partial<Record<WorkerKind,Worker>>; tickets: number; lastRedeem: number };
+export const MAX_TICKETS = 5;
+export const MAX_CYCLES = 8;
+export const REDEEM_DELAY = 60000;
+export function isKind(s:string): s is WorkerKind { return Object.hasOwn(WORKERS,s); }
+export function isUpgrade(s:string): s is Upgrade { return (UPGRADES as readonly string[]).includes(s); }
+export function interval(kind:WorkerKind,w:Worker):number {
+  return Math.round(WORKERS[kind].minutes * 60000 * (100 - w.velocidad*8)/100);
+}
+export function upgradeCost(kind:WorkerKind,w:Worker,upgrade:Upgrade):number {
+  return Math.ceil(WORKERS[kind].cost / 2) * (w[upgrade]+1);
+}
+export function newWorker(kind:WorkerKind,now:number):Worker {
+  const w={velocidad:0,produccion:0,seguridad:0,next:0}; w.next=now+interval(kind,w); return w;
+}
+export function readWorkers(raw:unknown):WorkerState {
+  const data=raw && typeof raw==="object"?raw as Record<string,unknown>:{};
+  const roster:WorkerState["roster"]={};
+  const input=data.roster && typeof data.roster==="object"?data.roster as Record<string,unknown>:{};
+  for(const [key,value] of Object.entries(input)){
+    if(!isKind(key)||!value||typeof value!=="object") continue;
+    const w=value as Worker;
+    if(UPGRADES.every(u=>Number.isInteger(w[u])&&w[u]>=0&&w[u]<=5)&&Number.isSafeInteger(w.next)&&w.next>0) roster[key]={...w};
+  }
+  const tickets=Number(data.tickets);
+  const lastRedeem=Number(data.lastRedeem);
+  return {roster,tickets:Number.isSafeInteger(tickets)?Math.min(MAX_TICKETS,Math.max(0,tickets)):0,lastRedeem:Number.isSafeInteger(lastRedeem)&&lastRedeem>=0?lastRedeem:0};
+}
+export function settleWorkers(state:WorkerState,now:number) {
+  let coins=0,xp=0,tickets=0;
+  for(const kind of Object.keys(WORKERS) as WorkerKind[]){
+    const w=state.roster[kind]; if(!w||w.next>now) continue;
+    const period=interval(kind,w);
+    const elapsed=1+Math.floor((now-w.next)/period);
+    const cycles=Math.min(elapsed,MAX_CYCLES);
+    const factor=(100+w.produccion*25)*(80+w.seguridad*4)/10000;
+    coins+=Math.floor(WORKERS[kind].coins*factor)*cycles;
+    xp+=Math.floor(WORKERS[kind].xp*factor)*cycles;
+    const generated=WORKERS[kind].tickets*cycles;
+    const added=Math.min(generated,MAX_TICKETS-state.tickets);
+    state.tickets+=added; tickets+=added;
+    w.next+=elapsed*period;
+  }
+  return {coins,xp,tickets};
+}
+export function improveWorker(kind:WorkerKind,w:Worker,upgrade:Upgrade,now:number) {
+  if(w[upgrade]>=5) throw new Error("La mejora ya está al máximo.");
+  const before=interval(kind,w);
+  w[upgrade]++;
+  if(upgrade==="velocidad") w.next=now+Math.max(1,Math.ceil(Math.max(0,w.next-now)*interval(kind,w)/before));
+}

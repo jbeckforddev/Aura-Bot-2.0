@@ -1,0 +1,93 @@
+import type { CommandContext } from "../../types/index.d.ts";
+import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/economyRuntime.ts";
+import { withEconomyTransaction } from "../../database/AuraDB.ts";
+import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, MAX_TICKETS, REDEEM_DELAY } from "../../core/workerEconomy.ts";
+import rollWaifu from "../gacha/rw.ts";
+
+const frame=(title:string,lines:string[])=>["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ "+title,"╰━━━━━━━━━━━━⬣",...lines.map(x=>"┃ "+x),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
+function remaining(ms:number){const m=Math.max(0,Math.ceil(ms/60000));return Math.floor(m/60)+"h "+m%60+"m";}
+function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string){
+  return withEconomyTransaction(ctx.sender,()=>{
+    const now=Date.now();
+    const user=economyUser(ctx);
+    const state=readWorkers(user.workerEconomy);
+    const payout=settleWorkers(state,now);
+    let balance=user.bolsillo+payout.coins;
+    let note="";
+    let redeemed=false;
+    if(action==="comprar"){
+      if(!isKind(kind)) note="Trabajador desconocido.";
+      else if(state.roster[kind]) note="Ya tienes ese trabajador.";
+      else if(balance<WORKERS[kind].cost) note="Necesitas "+formatMoney(WORKERS[kind].cost,ctx)+".";
+      else {balance-=WORKERS[kind].cost;state.roster[kind]=newWorker(kind,now);note="Contratado: "+WORKERS[kind].label+" · -"+formatMoney(WORKERS[kind].cost,ctx);}
+    }else if(action==="mejorar"){
+      if(!isKind(kind)||!isUpgrade(upgrade)) note="Tipo o mejora inválidos.";
+      else {
+        const w=state.roster[kind];
+        if(!w) note="Primero contrata este trabajador.";
+        else if(w[upgrade]>=5) note="La mejora ya está al máximo.";
+        else {
+          const cost=upgradeCost(kind,w,upgrade);
+          if(balance<cost) note="Necesitas "+formatMoney(cost,ctx)+".";
+          else {balance-=cost;improveWorker(kind,w,upgrade,now);note="Mejora: "+WORKERS[kind].upgrades[UPGRADES.indexOf(upgrade)]+" · "+w[upgrade]+"/5 · -"+formatMoney(cost,ctx);}
+        }
+      }
+    }else if(action==="canjear"){
+      if(state.tickets<1) note="No tienes pases de exploración.";
+      else if(now-state.lastRedeem<REDEEM_DELAY) note="Espera un minuto entre exploraciones.";
+      else {state.tickets--;state.lastRedeem=now;redeemed=true;}
+    }else if(action==="reembolso"){
+      state.tickets=Math.min(MAX_TICKETS,state.tickets+1);
+    }
+    if(!Number.isSafeInteger(balance)||balance<0) throw new Error("Saldo fuera de rango.");
+    saveEconomy(ctx,ctx.sender,{...user,bolsillo:balance,coins:balance,workerEconomy:state});
+    if(payout.xp>0) addEconomyXp(ctx.sender,payout.xp);
+    return {state,payout,balance,note,redeemed,now};
+  });
+}
+export default {
+  name:["worker","workers","trabajadores"],
+  category:"economy",
+  description:"Contrata, mejora y cobra trabajadores de monedas, experiencia y gacha.",
+  groupOnly:true,
+  async run(ctx:CommandContext){
+    if(!ctx.isGroup) return ctx.reply("Disponible en grupos.");
+    const prefix=ctx.usedPrefix||ctx.prefix||".";
+    const [action="",kind="",upgrade=""]=ctx.args.map(x=>x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""));
+    if(!["info","comprar","mejorar","cobrar","canjear"].includes(action)){
+      return ctx.reply(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
+        prefix+"worker info",prefix+"worker comprar <tipo>",prefix+"worker mejorar <tipo> <mejora>",prefix+"worker cobrar",prefix+"worker canjear",
+        ...Object.entries(WORKERS).map(([k,w])=>w.label+" ("+k+"): "+formatMoney(w.cost,ctx)),
+        "Mejoras: velocidad · produccion · seguridad (0–5)",
+        "Explorador: pases para sorteos gacha; reclama con claim."
+      ]));
+    }
+    try{
+      const result=mutate(ctx,action,kind,upgrade);
+      const {state,payout,balance,note,redeemed,now}=result;
+      if(redeemed){
+        // Reuse exactly the normal draw/claim flow; no direct ownership grants.
+        let sent=false;
+        try {sent=(await rollWaifu.run(ctx))===true;} finally {if(!sent) mutate(ctx,"reembolso","","");}
+        if(sent) return ctx.reply(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim.","Pases restantes: "+state.tickets]));
+        return;
+      }
+      const lines:string[]=[];
+      if(note) lines.push(note);
+      if(payout.coins||payout.xp||payout.tickets) lines.push("Cobrado: +"+formatMoney(payout.coins,ctx)+" · +"+payout.xp+" EXP · +"+payout.tickets+" pases");
+      lines.push("Bolsillo: "+formatMoney(balance,ctx),"Pases gacha: "+state.tickets+"/"+MAX_TICKETS);
+      for(const [k,def] of Object.entries(WORKERS)){
+        if(!isKind(k)) continue;
+        const w=state.roster[k];
+        if(!w){lines.push(def.label+": sin contratar");continue;}
+        lines.push("",def.label+" · Nv. "+(1+Math.floor((w.velocidad+w.produccion+w.seguridad)/3)),
+          "⚡ Velocidad: "+w.velocidad+"/5 · 💰 Producción: "+w.produccion+"/5",
+          "🛡️ Seguridad: "+w.seguridad+"/5","⏳ Próximo pago: "+remaining(w.next-now));
+      }
+      return ctx.reply(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",lines));
+    }catch(error){
+      return ctx.reply(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐅𝐀𝐋𝐋𝐈𝐃𝐀",["No fue posible completar la operación."]));
+    }
+  },
+};
+// Hecho por Lourtnyx Matterssmith [Lou-Nyx].

@@ -48,14 +48,14 @@ export default {
 			return images.length > 0 ? [{ ...character, images }] : [];
 		});
 		if (availableCharacters.length === 0) {
-			return ctx.reply(t("gacha_no_unclaimed_cards"));
+			await ctx.reply(t("gacha_no_unclaimed_cards")); return false;
 		}
 
 		let character;
 		try {
 			character = drawRandomCharacter(availableCharacters);
 		} catch {
-			return ctx.reply(t("gacha_catalog_unavailable"));
+			await ctx.reply(t("gacha_catalog_unavailable")); return false;
 		}
 
 		const image = drawRandomImage(character);
@@ -80,6 +80,7 @@ export default {
 				: []),
 			`┃ ✦ ${t("gacha_value_label")}: ${currentValue}`,
 			`┃ ✦ ${t("gacha_status_label")}: ${t("gacha_status_free")}`,
+      ...(character.name === "Sakura Miku" ? ["┃ Art by KEI © Crypton Future Media, INC. www.piapro.net"] : []),
 			`╰━━━━━━━━━━━━⬣`,
 		].join("\n");
 
@@ -90,10 +91,11 @@ export default {
 
 		const messageId = sentMessage?.key?.id;
 		if (!messageId) {
-			return ctx.reply(t("gacha_rw_save_failed"));
+			await ctx.reply(t("gacha_rw_save_failed")); return false;
 		}
 
 		saveGachaDraw(ctx.from, messageId, ctx.sender, character.id, image.id);
+    return true;
 	},
 };
 

@@ -1,0 +1,34 @@
+import type { CommandContext } from "../../types/index.d.ts";
+import { economyTarget, economyUser, saveEconomy, formatMoney } from "../../core/economyRuntime.ts";
+import { getTargetJids } from "../../core/groupUtils.ts";
+import { withEconomyTransaction } from "../../database/AuraDB.ts";
+
+export default {
+  name: ["addcoins"],
+  category: "economy",
+  description: "Añade monedas al bolsillo de un usuario (solo owner).",
+  ownerOnly: true,
+  groupOnly: true,
+  async run(ctx: CommandContext) {
+    if (!ctx.isOwner || !ctx.isGroup) return ctx.reply("Solo el owner puede utilizar este comando en grupos.");
+    const prefix = ctx.usedPrefix || ctx.prefix || ".";
+    const args = ctx.args.filter(x => !/^@\d{5,25}(?:@(?:lid|s\.whatsapp\.net))?$/.test(x));
+    const targets = getTargetJids(ctx);
+    if (targets.length !== 1 || args.length !== 1 || !/^[1-9]\d*$/.test(args[0]!)) {
+      return ctx.reply("╭〔 💰 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ Uso: " + prefix + "addcoins @usuario 50000\n┃ O responde a un mensaje con " + prefix + "addcoins 50000\n╰━━━━━━━━━━━━⬣");
+    }
+    const amount = Number(args[0]);
+    if (!Number.isSafeInteger(amount) || amount > 1_000_000_000) return ctx.reply("Cantidad inválida. Máximo por operación: 1,000,000,000.");
+    const target = await economyTarget(ctx);
+    if (!/^\d+@(?:lid|s\.whatsapp\.net)$/.test(target)) return ctx.reply("Usuario inválido.");
+    const balance = withEconomyTransaction(target, () => {
+      const user = economyUser(ctx, target);
+      const next = user.bolsillo + amount;
+      if (!Number.isSafeInteger(next) || next < 0) throw new Error("Saldo inválido o fuera de rango.");
+      saveEconomy(ctx, target, { ...user, bolsillo: next, coins: next });
+      return next;
+    });
+    return ctx.reply({ text: ["╭〔 💰 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ 𝐌𝐎𝐍𝐄𝐃𝐀𝐒 𝐀Ñ𝐀𝐃𝐈𝐃𝐀𝐒","╰━━━━━━━━━━━━⬣","┃ Usuario: @" + target.split("@")[0],"┃ Abono: +" + formatMoney(amount, ctx),"┃ Bolsillo: " + formatMoney(balance, ctx),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n"), mentions: [target] });
+  },
+};
+// Hecho por Lourtnyx Matterssmith [Lou-Nyx].

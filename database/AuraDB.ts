@@ -1333,6 +1333,23 @@ function migrateBotTypes(): void {
   migrate();
 }
 
+// Serialize new economy mutations on Aura.db and discard stale user snapshots.
+export function withEconomyTransaction<T>(jid: string, action: () => T): T {
+  const keys = new Set<string>([jid, normalizeJid(jid)]);
+  const clear = () => { for (const key of keys) invalidateUserDbCache(key); };
+  try {
+    return db_instance.transaction(() => {
+      const row = getUserRow(jid);
+      if (row?.jid) keys.add(row.jid);
+      if (row?.lid) keys.add(row.lid);
+      clear();
+      return action();
+    }).immediate();
+  } finally {
+    clear();
+  }
+}
+
 export const db: IDatabase = {
   getUser,
   getGroup,
