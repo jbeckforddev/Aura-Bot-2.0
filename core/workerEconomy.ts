@@ -13,6 +13,11 @@ export type WorkerState = { roster: Partial<Record<WorkerKind,Worker>>; tickets:
 export const MAX_TICKETS = 5;
 export const MAX_CYCLES = 8;
 export const REDEEM_DELAY = 60000;
+export function workerDrawAllowed(restricted: unknown, categories: unknown, names: readonly string[]): boolean {
+  const normalized=(v:unknown)=>String(v).trim().replace(/^\./,"").toLowerCase();
+  return !(Array.isArray(restricted)&&restricted.some(v=>names.includes(normalized(v)))) &&
+    !(Array.isArray(categories)&&categories.some(v=>normalized(v)==="gacha"));
+}
 export function isKind(s:string): s is WorkerKind { return Object.hasOwn(WORKERS,s); }
 export function isUpgrade(s:string): s is Upgrade { return (UPGRADES as readonly string[]).includes(s); }
 export function interval(kind:WorkerKind,w:Worker):number {

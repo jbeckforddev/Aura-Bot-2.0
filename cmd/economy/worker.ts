@@ -1,7 +1,7 @@
 import type { CommandContext } from "../../types/index.d.ts";
 import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/economyRuntime.ts";
 import { withEconomyTransaction } from "../../database/AuraDB.ts";
-import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, MAX_TICKETS, REDEEM_DELAY } from "../../core/workerEconomy.ts";
+import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
 
 const frame=(title:string,lines:string[])=>["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ "+title,"╰━━━━━━━━━━━━⬣",...lines.map(x=>"┃ "+x),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
@@ -62,6 +62,12 @@ export default {
         "Explorador: pases para sorteos gacha; reclama con claim."
       ]));
     }
+    if(action==="canjear") {
+      const group=ctx.db.getGroup(ctx.from);
+      if(!workerDrawAllowed(group.restrictedCommands ?? group.data?.restrictedCommands, group.catBlocked ?? group.data?.catBlocked, [...rollWaifu.name,"claim","c"])) {
+        return ctx.reply(frame("𝐆𝐀𝐂𝐇𝐀 𝐁𝐋𝐎𝐐𝐔𝐄𝐀𝐃𝐎",["El sorteo o claim está restringido en este grupo. Tu pase no se consumió."]));
+      }
+    }
     try{
       const result=mutate(ctx,action,kind,upgrade);
       const {state,payout,balance,note,redeemed,now}=result;
@@ -69,7 +75,7 @@ export default {
         // Reuse exactly the normal draw/claim flow; no direct ownership grants.
         let sent=false;
         try {sent=(await rollWaifu.run(ctx))===true;} finally {if(!sent) mutate(ctx,"reembolso","","");}
-        if(sent) return ctx.reply(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim.","Pases restantes: "+state.tickets]));
+        if(sent) return ctx.reply(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim.","Pases restantes al canjear: "+state.tickets]));
         return;
       }
       const lines:string[]=[];

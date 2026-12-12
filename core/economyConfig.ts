@@ -107,6 +107,13 @@ export function getEconomyUser(
           : (DEFAULT_ECONOMY_USER.banco ?? 10000),
   );
 
+  // Aura is maintained by addAura in the profile; never resurrect a stale nested copy.
+  const currentAura = userData.aura ?? (dbUser as Record<string, unknown>).aura;
+  if (currentAura !== undefined && currentAura !== null) {
+    merged.aura = Number(currentAura);
+    merged.auraXp = Number(userData.auraXp ?? currentAura);
+    merged.level = getAuraLevel(merged.aura);
+  }
   merged.bolsillo = rawCoins;
   merged.coins = rawCoins;
   merged.banco = rawBank;
@@ -235,7 +242,10 @@ export function addAura(jid: string, amount: number) {
         0,
     ) + amount,
   );
-  db.setUser(jid, { aura, auraXp: aura, level: getAuraLevel(aura) });
+  const economy = ((user.data || {}) as Record<string, unknown>).economy;
+  db.setUser(jid, { aura, auraXp: aura, level: getAuraLevel(aura),
+    ...(economy && typeof economy === "object" ? { economy: { ...economy, aura, auraXp: aura, level: getAuraLevel(aura) } } : {}),
+  });
   return aura;
 }
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { WORKERS, readWorkers, newWorker, interval, settleWorkers, improveWorker, upgradeCost, MAX_CYCLES, MAX_TICKETS } from "../core/workerEconomy.ts";
+import { WORKERS, readWorkers, newWorker, interval, settleWorkers, improveWorker, upgradeCost, MAX_CYCLES, MAX_TICKETS, workerDrawAllowed } from "../core/workerEconomy.ts";
 test("payout once; multiple sockets observe same stored next timestamp",()=>{
   const now=1000000000;
   const s=readWorkers(null);s.roster.minero=newWorker("minero",now);
@@ -28,4 +28,12 @@ test("upgrades cap at five, cost increases, speed preserves progress",()=>{
   assert.equal(upgradeCost("hacker",w,"velocidad"),first*2);
   for(let i=1;i<5;i++) improveWorker("hacker",w,"velocidad",halfway);
   assert.throws(()=>improveWorker("hacker",w,"velocidad",halfway));
+});
+
+test("worker cannot bypass group restrictions on roll or claim",()=>{
+  const names=["rw","rollwaifu","claim","c"];
+  assert.equal(workerDrawAllowed([".RollWaifu"],[],names),false);
+  assert.equal(workerDrawAllowed(["c"],[],names),false);
+  assert.equal(workerDrawAllowed([],["GACHA"],names),false);
+  assert.equal(workerDrawAllowed(["ping"],["nsfw"],names),true);
 });

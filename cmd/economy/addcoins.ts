@@ -1,7 +1,7 @@
 import type { CommandContext } from "../../types/index.d.ts";
 import { economyTarget, economyUser, saveEconomy, formatMoney } from "../../core/economyRuntime.ts";
 import { getTargetJids } from "../../core/groupUtils.ts";
-import { withEconomyTransaction } from "../../database/AuraDB.ts";
+import { withEconomyTransaction, recordEconomyGrant } from "../../database/AuraDB.ts";
 
 export default {
   name: ["addcoins"],
@@ -21,13 +21,17 @@ export default {
     if (!Number.isSafeInteger(amount) || amount > 1_000_000_000) return ctx.reply("Cantidad inválida. Máximo por operación: 1,000,000,000.");
     const target = await economyTarget(ctx);
     if (!/^\d+@(?:lid|s\.whatsapp\.net)$/.test(target)) return ctx.reply("Usuario inválido.");
+    const messageId = ctx.msg.key?.id;
+    if (!messageId) return ctx.reply("No se pudo identificar la operación.");
     const balance = withEconomyTransaction(target, () => {
+      if (!recordEconomyGrant(ctx.from + ':' + messageId, ctx.sender, target, amount)) return null;
       const user = economyUser(ctx, target);
       const next = user.bolsillo + amount;
       if (!Number.isSafeInteger(next) || next < 0) throw new Error("Saldo inválido o fuera de rango.");
       saveEconomy(ctx, target, { ...user, bolsillo: next, coins: next });
       return next;
     });
+    if (balance === null) return ctx.reply("Esta operación ya fue registrada; no se duplicó el abono.");
     return ctx.reply({ text: ["╭〔 💰 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ 𝐌𝐎𝐍𝐄𝐃𝐀𝐒 𝐀Ñ𝐀𝐃𝐈𝐃𝐀𝐒","╰━━━━━━━━━━━━⬣","┃ Usuario: @" + target.split("@")[0],"┃ Abono: +" + formatMoney(amount, ctx),"┃ Bolsillo: " + formatMoney(balance, ctx),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n"), mentions: [target] });
   },
 };
