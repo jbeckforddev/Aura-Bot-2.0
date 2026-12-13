@@ -19,6 +19,13 @@ const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:C
 };
 const frame=(title:string,lines:string[])=>["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ "+title,"╰━━━━━━━━━━━━⬣",...lines.map(x=>x?"┃ "+x:"┃"),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
 function remaining(ms:number){const m=Math.max(0,Math.ceil(ms/60000));return (m>=60?Math.floor(m/60)+"h ":"")+m%60+"m";}
+function nextReward(kind:keyof typeof WORKERS,state:ReturnType<typeof readWorkers>,now:number):string{
+  const w=state.roster[kind];
+  if(!w)return "Sin contratar";
+  if(kind==="explorador"&&state.tickets+(state.pending?1:0)>=MAX_TICKETS)return "Pases llenos";
+  if(kind==="recolector"&&state.materials>=Number.MAX_SAFE_INTEGER)return "Materiales llenos";
+  return remaining(w.next-now);
+}
 function syncNotices(ctx:CommandContext,state:ReturnType<typeof readWorkers>,now:number,enabled?:boolean){
   const bot=jidNormalizedUser(ctx.sock?.user?.id||ctx.botJid||"");
   if(!ctx.isGroup||!bot)return;
@@ -175,13 +182,13 @@ export default {
       if(payout.xp) activity.push("✦ +"+payout.xp+" EXP");
       if(payout.materials) activity.push("🎒 +"+payout.materials+" materiales");
       if(payout.tickets) activity.push("🎟️ +"+payout.tickets+" pases");
+      if(overview&&(payout.coins||payout.xp||payout.materials||payout.tickets))activity.unshift("*Recompensas acreditadas*");
       if(!overview){
         if(!activity.length) activity.push(action==="cobrar"?"No hay recompensas pendientes.":"Sin cambios.");
         if(action==="cobrar"){
           activity.push("","*Próximos pagos*");
           for(const k of Object.keys(WORKERS).filter(isKind)){
-            const w=state.roster[k];
-            activity.push(WORKERS[k].label+": "+(w?remaining(w.next-now)+(k==="explorador"&&state.tickets+(state.pending?1:0)>=MAX_TICKETS?" · Pases llenos":""):"Sin contratar"));
+            activity.push(WORKERS[k].label+": "+nextReward(k,state,now));
           }
         }
         if(action==="comprar"||action==="mejorar"||payout.coins)activity.push("Saldo: "+formatMoney(balance,ctx));
@@ -217,7 +224,7 @@ export default {
           }
           if(lines.at(-1)==="")lines.pop();
         }else{
-          lines.push("⭐ Nivel: *"+w.level+"/"+MAX_LEVEL+"*","","⚡ Velocidad: "+w.velocidad+"/5","💰 Producción: "+w.produccion+"/5","🛡️ Seguridad: "+w.seguridad+"/5","",rewardText(k,w,ctx),"⏳ Pago: "+remaining(w.next-now),"Ciclo: "+remaining(interval(k,w)));
+          lines.push("⭐ Nivel: *"+w.level+"/"+MAX_LEVEL+"*","","⚡ Velocidad: "+w.velocidad+"/5","💰 Producción: "+w.produccion+"/5","🛡️ Seguridad: "+w.seguridad+"/5","",rewardText(k,w,ctx), "⏳ Próxima recompensa: "+nextReward(k,state,now),"Ciclo: "+remaining(interval(k,w)));
         }
         return {kind:k,title:def.label,body:lines.join("\n"),buttonId:prefix+"worker "+(upgrading?"info":"mejorar")+" "+k,buttonLabel:upgrading?"Ver estado":"Ver mejoras"};
       });
@@ -226,9 +233,10 @@ export default {
         const text=frame(cards[0].title,[...activity,...cards[0].body.split("\n"),"", "Ver "+(upgrading?"estado":"mejoras")+": "+cards[0].buttonId]);
         return respond(text);
       }
+      const paymentLines=["*Próximas recompensas*",...cards.map(c=>c.title+": "+nextReward(c.kind,state,now))];
       const summary=frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
         ...activity,"💰 "+formatMoney(balance,ctx),"🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,"",
-        ...cards.map(c=>{const w=state.roster[c.kind];return c.title+": "+(w?"Nv. "+w.level+(upgrading?" · ⚡"+w.velocidad+"/5 💰"+w.produccion+"/5 🛡️"+w.seguridad+"/5":" · "+rewardText(c.kind,w,ctx)):"Sin contratar");}),
+        ...(upgrading?cards.map(c=>{const w=state.roster[c.kind];return c.title+": "+(w?"Nv. "+w.level+" · ⚡"+w.velocidad+"/5 💰"+w.produccion+"/5 🛡️"+w.seguridad+"/5":"Sin contratar");}):paymentLines),
         "", "Detalles: "+prefix+"worker "+(upgrading?"mejorar":"info")+" <tipo>"
       ]);
       // Native carousel is the sole response; its body carries the compact overview.
@@ -244,7 +252,7 @@ export default {
           lines.push("✅ Nv. "+w.level+"/"+MAX_LEVEL,
             rewardText(k,w,ctx)+" / ciclo",
             "⚡"+w.velocidad+"/5 · 💰"+w.produccion+"/5 · 🛡️"+w.seguridad+"/5",
-            upgrading?"⬆ "+(w.level<MAX_LEVEL?formatMoney(levelCost(k,w),ctx):"Nivel máximo"):"⏳ Pago: "+remaining(w.next-now));
+            upgrading?"⬆ "+(w.level<MAX_LEVEL?formatMoney(levelCost(k,w),ctx):"Nivel máximo"):"⏳ Próxima: "+nextReward(k,state,now));
         }
         return {...card,body:lines.join("\n"),buttonId:prefix+"worker info "+k,buttonLabel:"Ver ficha",buttons:[
           {id:prefix+"worker info "+k,label:"Ver ficha"},
@@ -253,7 +261,7 @@ export default {
       });
       const intro=frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
         ...activity,"💰 "+formatMoney(balance,ctx),"🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,
-        "Desliza · Ver ficha o Mejoras."
+        ...(!upgrading?["",...paymentLines]:[]),"Desliza · Ver ficha o Mejoras."
       ]);
       if(await sendWorkerCarousel(ctx,intro,slides))return;
       return respond(summary);
