@@ -6,3 +6,6 @@
 - Validar en WhatsApp con dos sockets, reinicio y usuarios LID; no desplegar solo por pasar auditoría estática.
 
 - Compras, mejoras y canjes ahora registran el ID de mensaje en una tabla de recibos de Aura.db, en la misma transacción que saldo y estado. Mensajes repetidos por otros sockets no repiten la mutación. Se guarda la identidad original de la reserva para conciliar recibos aunque se resuelva un LID más tarde.
+
+## Verificación sin GitHub Actions
+En una copia de la rama de integración con dependencias instaladas: `node scripts/test-economy-sandbox.mjs`. El runner reutiliza worker.mjs y codec.mjs, copia solo archivos versionados a un directorio temporal, excluye sesiones y datos, y simula envíos por IPC. Dos procesos independientes comparten únicamente las bases nuevas de esa copia. No se instala el fixture como comando del bot. No usar .test addcoins sobre una instancia activa: el manager habitual permite acceso a la DB real. La prueba no verifica transporte real de WhatsApp ni equivale a un sandbox de seguridad frente a código hostil.
