@@ -1456,7 +1456,9 @@ async function handleMessageInternal(
     }
 
     const cooldown = Number(plugin.cooldown);
-    if (Number.isFinite(cooldown) && cooldown > 0) {
+    // RW manages its own durable free cooldown and optional worker pass.
+    const workerAwareRw=plugin.category==="gacha"&&(Array.isArray(plugin.name)?plugin.name[0]:plugin.name)==="rw";
+    if (Number.isFinite(cooldown) && cooldown > 0 && !workerAwareRw) {
       const commandName = Array.isArray(plugin.name)
         ? plugin.name[0]
         : plugin.name;

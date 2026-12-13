@@ -31,6 +31,10 @@ export function createWorkerNoticeStore(db:Database,lookup:(identity:string)=>{o
       const due=active?(plan.notices.length?now:plan.due):collector;
       put.run({owner,...route,enabled:active,due:collector!==null&&(due===null||collector<due)?collector:due,marks:JSON.stringify(marks(old)),revision:randomUUID()});
     },
+    refresh(owner:string,state:WorkerState,now:number,aliases:string[]=[]){
+      const old=(get.get(owner)??aliases.filter(id=>id!==owner).map(id=>get.get(id)).find(Boolean)) as WorkerNoticeRow|undefined;
+      if(old)this.sync(owner,{recipient:old.recipient,group:old.group,bot:old.bot,prefix:old.prefix},state,now,undefined,aliases);
+    },
     due(bots:string[],now:number,limit=12):WorkerNoticeRow[]{
       if(!bots.length)return [];
       return db.prepare(`SELECT * FROM WorkerNotices WHERE due<=? AND bot IN (${bots.map(()=>"?").join(",")}) ORDER BY due LIMIT ?`).all(now,...bots,limit) as WorkerNoticeRow[];

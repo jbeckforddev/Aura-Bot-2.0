@@ -1363,6 +1363,10 @@ export function syncWorkerNotices(identity:string,route:WorkerNoticeRoute,state:
   const owner=row?.jid??row?.lid;
   if(owner)getWorkerNoticeStore().sync(owner,route,state,now,enabled,[row?.jid,row?.lid].filter((v):v is string=>Boolean(v)));
 }
+export function refreshWorkerNotices(identity:string,state:WorkerState,now:number){
+  const row=getUserRow(identity),owner=row?.jid??row?.lid;
+  if(owner)getWorkerNoticeStore().refresh(owner,state,now,[row?.jid,row?.lid].filter((v):v is string=>Boolean(v)));
+}
 export function withEconomyTransaction<T>(jid: string, action: () => T): T {
   const keys = new Set<string>([jid, normalizeJid(jid)]);
   const clear = () => { for (const key of keys) invalidateUserDbCache(key); };

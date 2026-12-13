@@ -3,9 +3,10 @@ import { jidNormalizedUser } from "baileys";
 import { hasGachaDraw, saveGachaDraw } from "../../database/gachaDB.ts";
 import type { CommandContext } from "../../types/index.d.ts";
 import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/economyRuntime.ts";
-import { withEconomyTransaction, recordWorkerOperation, syncWorkerNotices } from "../../database/AuraDB.ts";
-import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, enableWorkerJackpots, JACKPOT_EVENTS, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
+import { withEconomyTransaction, recordWorkerOperation, syncWorkerNotices, refreshWorkerNotices } from "../../database/AuraDB.ts";
+import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, enableWorkerJackpots, JACKPOT_EVENTS, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, automaticDrawDecision, markFreeDraw, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
+import { GACHA_COOLDOWNS } from "../../core/gachaRuntime.ts";
 import { deliverWorkerDiscovery, sendWorkerDiscovery } from "../../core/workerDiscovery.ts";
 import { sendWorkerPreview, sendWorkerCarousel, sendWorkerRepeat, type WorkerCard } from "../../core/workerCarousel.ts";
 
@@ -56,6 +57,49 @@ function commitDraw(ctx:CommandContext,token:string,messageId:string,characterId
     delete state.pending;
     return true;
   });
+}
+// The normal draw and pass reservation share one immediate SQLite transaction.
+// Paid draws never modify the normal ten-minute cooldown.
+export function prepareAutomaticRw(ctx:CommandContext){
+  if(!ctx.isGroup||!ctx.from.endsWith("@g.us"))return {kind:"wait" as const,remaining:GACHA_COOLDOWNS.rw};
+  const group=ctx.db.getGroup(ctx.from);
+  const allowed=workerDrawAllowed(group.restrictedCommands??group.data?.restrictedCommands,group.catBlocked??group.data?.catBlocked,[...rollWaifu.name,"claim","c"]);
+  return withEconomyTransaction(ctx.sender,()=>{
+    const now=Date.now(),user=economyUser(ctx),state=readWorkers(user.workerEconomy);
+    const before=JSON.stringify(state);
+    recoverPass(state,now,p=>receipt(ctx,p));
+    if(allowed){
+      settleWorkers(state,now,false,["explorador"]);
+      const w=state.roster.explorador;
+      if(w)enableWorkerJackpots({...state,roster:{explorador:w}});
+    }
+    const persist=()=>{
+      if(before!==JSON.stringify(state)){
+        saveEconomy(ctx,ctx.sender,{...user,workerEconomy:state});
+        if(state.roster.explorador)refreshWorkerNotices(ctx.sender,state,now);
+      }
+    };
+    const decision=automaticDrawDecision(state,ctx.from,now,GACHA_COOLDOWNS.rw,allowed);
+    if(decision.kind==="wait"){persist();return decision;}
+    const message=ctx.msg.key?.id;
+    if(!message||!recordWorkerOperation(ctx.from+":"+message,ctx.sender,"rw")){persist();return {kind:"duplicate" as const};}
+    if(decision.kind==="free"){
+      markFreeDraw(state,ctx.from,now,GACHA_COOLDOWNS.rw);persist();return decision;
+    }
+    const token=randomUUID();
+    if(!reservePass(state,token,ctx.from,now,ctx.sender))throw new Error("No se pudo reservar el pase Gacha.");
+    persist();
+    return {kind:"pass" as const,token,tickets:state.tickets};
+  });
+}
+export async function runAutomaticWorkerDraw(ctx:CommandContext,token:string,tickets:number){
+  let sent=false;
+  try{
+    sent=(await rollWaifu.run(ctx,(id,c,i)=>commitDraw(ctx,token,id,c,i),tickets))===true;
+    return sent;
+  }finally{
+    if(!sent)editReservation(ctx,token,s=>{recoverPass(s,Date.now(),p=>receipt(ctx,p),token);return true;});
+  }
 }
 type CardGuard={operation:string;rank:number};
 const cardOwner=(sender:string)=>createHash("sha256").update(sender).digest("hex").slice(0,20);
@@ -166,8 +210,11 @@ export default {
         "*"+prefix+"worker info [tipo|texto]* · Ver trabajadores",
         "*"+prefix+"worker comprar <tipo>* · Contratar/subir nivel",
         "*"+prefix+"worker mejorar [tipo|texto] [mejora]* · Ver/aplicar mejoras",
-        "*"+prefix+"worker cobrar* · Recoger ganancias",
-        "*"+prefix+"worker canjear* · Usar pase Gacha",
+        "*"+prefix+"worker cobrar* · Recoger ganancias manualmente",
+        "*"+prefix+"worker canjear* · Usar pase Gacha manualmente",
+        "Automático: "+prefix+"d all · Minero; "+prefix+"balance · Minero",
+        prefix+"profile / "+prefix+"lvl · Hacker; "+prefix+"harem · Recolector",
+        prefix+"rw · Pases Gacha cuando el sorteo gratuito está en espera",
         "*"+prefix+"worker avisos on/off* · Notificaciones",
         "Jackpot: 0.5% por ciclo · x3–x5 de recompensa.",
         "",

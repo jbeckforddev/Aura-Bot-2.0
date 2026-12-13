@@ -12,7 +12,7 @@ export type Upgrade = typeof UPGRADES[number];
 export type Worker = { level: number; velocidad: number; produccion: number; seguridad: number; next: number; cycleVersion?: number; jackpotSeed?:string; jackpotCycle?:number; findMode?:true };
 export type WorkerPending = { token:string; group:string; until:number; messageId?:string; userId?:string };
 export type WorkerFind = { id:string; count:number; level:number; produccion:number; seguridad:number; jackpot:boolean };
-export type WorkerState = { roster: Partial<Record<WorkerKind,Worker>>; tickets: number; materials: number; lastRedeem: number; pending?:WorkerPending; finds?:WorkerFind[] };
+export type WorkerState = { roster: Partial<Record<WorkerKind,Worker>>; tickets: number; materials: number; lastRedeem: number; pending?:WorkerPending; finds?:WorkerFind[]; freeDraws?:Record<string,number> };
 export const RESERVATION_MS = 5*60000;
 export function reservePass(state:WorkerState,token:string,group:string,now:number,userId?:string):boolean {
   if(state.pending||state.tickets<1||now-state.lastRedeem<REDEEM_DELAY) return false;
@@ -88,6 +88,10 @@ export function readWorkers(raw:unknown):WorkerState {
       roster[key]=clean;
     }
   }
+  const freeDraws:Record<string,number>={};
+  if(data.freeDraws&&typeof data.freeDraws==="object")for(const [group,at] of Object.entries(data.freeDraws)){
+    if(group.endsWith("@g.us")&&typeof at==="number"&&Number.isSafeInteger(at)&&at>0)freeDraws[group]=at;
+  }
   const tickets=Number(data.tickets);
   const materials=typeof data.materials==="number"&&Number.isSafeInteger(data.materials)&&data.materials>=0?data.materials:0;
   const lastRedeem=Number(data.lastRedeem);
@@ -100,7 +104,7 @@ export function readWorkers(raw:unknown):WorkerState {
     if(typeof f.id!=="string"||! /^[a-f0-9]{32}$/.test(f.id)||finds.some(v=>v.id===f.id)||!Number.isInteger(f.count)||f.count<1||f.count>5||!Number.isInteger(f.level)||f.level<1||f.level>MAX_LEVEL||![f.produccion,f.seguridad].every(v=>Number.isInteger(v)&&v>=0&&v<=5)||typeof f.jackpot!=="boolean")continue;
     finds.push({...f});if(finds.length>=MAX_CYCLES)break;
   }
-  return {roster,materials,...(finds.length?{finds}:{}),tickets:Number.isSafeInteger(tickets)?Math.min(MAX_TICKETS,Math.max(0,tickets)):0,lastRedeem:Number.isSafeInteger(lastRedeem)&&lastRedeem>=0?lastRedeem:0,...(pending?{pending}:{})};
+  return {roster,materials,...(finds.length?{finds}:{}),...(Object.keys(freeDraws).length?{freeDraws}:{}),tickets:Number.isSafeInteger(tickets)?Math.min(MAX_TICKETS,Math.max(0,tickets)):0,lastRedeem:Number.isSafeInteger(lastRedeem)&&lastRedeem>=0?lastRedeem:0,...(pending?{pending}:{})};
 }
 export function workerCyclePeriod(kind:WorkerKind,w:Worker):number{
   return w.cycleVersion===CYCLE_VERSION?interval(kind,w):w.cycleVersion===4||w.cycleVersion===3
@@ -154,11 +158,11 @@ export function workerCycleRewards(state:WorkerState,kind:WorkerKind,w:Worker,no
   }
   return {period,elapsed,cycles,normal,bonus,hits,capacity,per,total:normal+bonus};
 }
-export function settleWorkers(state:WorkerState,now:number,collectorOnly=false) {
+export function settleWorkers(state:WorkerState,now:number,collectorOnly=false,onlyKinds?:readonly WorkerKind[]) {
   let coins=0,xp=0,tickets=0,materials=0,characters=0;
   const jackpots:WorkerJackpot[]=[];
   for(const kind of Object.keys(WORKERS) as WorkerKind[]){
-    const w=state.roster[kind]; if(!w||(collectorOnly&&kind!=="recolector")) continue;
+    const w=state.roster[kind]; if(!w||(collectorOnly&&kind!=="recolector")||(onlyKinds&&!onlyKinds.includes(kind))) continue;
     // Persist discoveries in Aura.db before touching GachaAura.db. A delivery receipt consumes each ID once.
     if(kind==="recolector"&&w.findMode){
       const {period,elapsed,cycles}=workerCycleRewards(state,kind,w,now);
@@ -203,4 +207,17 @@ export function improveWorker(kind:WorkerKind,w:Worker,upgrade:Upgrade,now:numbe
   const before=interval(kind,w);
   w[upgrade]++;
   if(upgrade==="velocidad") w.next=now+Math.max(1,Math.ceil(Math.max(0,w.next-now)*interval(kind,w)/before));
+}
+
+export function automaticDrawDecision(state:WorkerState,group:string,now:number,cooldown:number,passAllowed:boolean){
+  const previous=state.freeDraws?.[group]??0;
+  const remaining=previous?Math.max(0,cooldown-(now-previous)):0;
+  if(!remaining)return {kind:"free" as const,remaining:0};
+  const passWait=state.lastRedeem?Math.max(0,REDEEM_DELAY-(now-state.lastRedeem)):0;
+  if(passAllowed&&state.tickets>0&&!state.pending&&!passWait)return {kind:"pass" as const,remaining:0};
+  return {kind:"wait" as const,remaining:passAllowed&&state.tickets>0&&!state.pending&&passWait?Math.min(remaining,passWait):remaining};
+}
+export function markFreeDraw(state:WorkerState,group:string,now:number,cooldown:number){
+  const active=Object.fromEntries(Object.entries(state.freeDraws??{}).filter(([,at])=>at>now-cooldown));
+  state.freeDraws={...active,[group]:now};
 }
