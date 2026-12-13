@@ -89,9 +89,9 @@ test("general level is independent of each upgrade and does not reset next payme
     assert.equal(w.level,2);assert.equal(w.next,due);
     assert.deepEqual([w.velocidad,w.produccion,w.seguridad],[0,0,0]);
     assert.equal(levelCost(kind,w),WORKERS[kind].cost*2);
-    const key={minero:"coins",hacker:"xp",recolector:"materials",explorador:"tickets"}[kind];
+    const key={minero:"coins",hacker:"xp",recolector:"characters",explorador:"tickets"}[kind];
     assert.ok(workerReward(kind,w)[key]>=base[key]);
-    if(kind!=="explorador")assert.ok(workerReward(kind,w)[key]>base[key]);
+    if(kind==="minero"||kind==="hacker")assert.ok(workerReward(kind,w)[key]>base[key]);
     improveWorker(kind,w,"produccion",now);assert.equal(w.level,2);
     assert.equal(w.produccion,1);
     while(w.level<MAX_LEVEL)levelUpWorker(w);
@@ -164,7 +164,7 @@ test("v2 migration preserves fractional progress, payouts and does not repeat",(
 
 
 test("exclusive rewards at every upgrade and level; no cross rewards",()=>{
-  const keys={minero:"coins",hacker:"xp",recolector:"materials",explorador:"tickets"};
+  const keys={minero:"coins",hacker:"xp",recolector:"characters",explorador:"tickets"};
   for(const kind of Object.keys(WORKERS))for(let level=1;level<=MAX_LEVEL;level++)for(let p=0;p<=5;p++)for(let s=0;s<=5;s++){
     const w=newWorker(kind,1000000000);Object.assign(w,{level,produccion:p,seguridad:s});
     const r=workerReward(kind,w);
@@ -172,13 +172,15 @@ test("exclusive rewards at every upgrade and level; no cross rewards",()=>{
   }
 });
 test("all four workers settle independently; materials survive restart and cannot be collected twice",()=>{
-  const now=1000000000,s=readWorkers(null);
+  const now=1000000000,s=readWorkers({materials:16});
   for(const kind of Object.keys(WORKERS))s.roster[kind]=newWorker(kind,now);
   const due=now+2400*60000;
-  assert.deepEqual(settleWorkers(s,due),{coins:4800,xp:72,tickets:1,materials:16});
+  assert.deepEqual(settleWorkers(s,due),{coins:4800,xp:72,tickets:1,materials:0,characters:2});
+  assert.equal(s.finds.length,2);
   assert.equal(s.materials,16);
   const restored=readWorkers(JSON.parse(JSON.stringify(s)));
   assert.equal(restored.materials,16);
+  assert.deepEqual(restored.finds,s.finds);
   assert.deepEqual(settleWorkers(restored,due),{coins:0,xp:0,tickets:0,materials:0});
   assert.equal(readWorkers({materials:-1}).materials,0);
 });
@@ -190,8 +192,8 @@ test("explorer improved reward respects inventory cap",()=>{
 });
 
 
-test("initial rewards unchanged, maximum rewards tripled and minero cycle eight hours",()=>{
-  const expected={minero:[4800,113400,480,"coins"],hacker:[72,1701,720,"xp"],recolector:[8,189,360,"materials"],explorador:[1,15,960,"tickets"]};
+test("character discovery replaces materials; other initial/max rewards and intervals preserved",()=>{
+  const expected={minero:[4800,113400,480,"coins"],hacker:[72,1701,720,"xp"],recolector:[1,1,360,"characters"],explorador:[1,15,960,"tickets"]};
   for(const kind of Object.keys(WORKERS)){
     const w=newWorker(kind,1000000000),[initial,max,minutes,key]=expected[kind];
     assert.equal(workerReward(kind,w)[key],initial);
@@ -238,4 +240,34 @@ test("v3 and v4 retain their distinct original miner intervals",()=>{
     settleWorkers(state,now);
     assert.equal(state.roster.minero.next,now+240*minute);
   }
+});
+
+test("legacy collector pays overdue materials once, preserves materials and switches to characters",()=>{
+  const now=1000000000,s=readWorkers({materials:20,roster:{recolector:{level:1,velocidad:0,produccion:0,seguridad:0,next:now,cycleVersion:5}}});
+  assert.equal(settleWorkers(s,now).materials,8);
+  assert.equal(s.materials,28);assert.equal(s.roster.recolector.findMode,true);
+  assert.equal(settleWorkers(s,now).materials,0);
+  const due=s.roster.recolector.next;
+  assert.equal(settleWorkers(s,due).characters,1);
+  assert.equal(s.materials,28);
+  const restored=readWorkers(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual(restored.finds,s.finds);
+  assert.equal(settleWorkers(restored,due).characters,undefined);
+});
+test("collector-only settlement leaves other workers and payouts untouched; queue survives restart",()=>{
+  const now=1000000000,s=readWorkers(null);
+  s.roster.minero=newWorker("minero",now);s.roster.recolector=newWorker("recolector",now);
+  const before=s.roster.minero.next,at=now+100*86400000;
+  const paid=settleWorkers(s,at,true);
+  assert.equal(paid.coins,0);assert.equal(s.roster.minero.next,before);
+  assert.equal(paid.characters,MAX_CYCLES);assert.equal(s.finds.length,MAX_CYCLES);
+  assert.equal(new Set(s.finds.map(f=>f.id)).size,MAX_CYCLES);
+  const restored=readWorkers(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual(restored.finds,s.finds);
+  const next=restored.roster.recolector.next;
+  assert.equal(settleWorkers(restored,next,true).characters,undefined);
+  assert.equal(restored.roster.recolector.next,next);
+  restored.finds.shift();
+  assert.equal(settleWorkers(restored,next,true).characters,1);
+  assert.equal(restored.finds.length,MAX_CYCLES);
 });
