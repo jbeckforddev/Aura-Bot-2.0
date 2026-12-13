@@ -5,7 +5,7 @@ import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/
 import { withEconomyTransaction, recordWorkerOperation } from "../../database/AuraDB.ts";
 import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
-import { sendWorkerCarousel, type WorkerCard } from "../../core/workerCarousel.ts";
+import { sendWorkerCarousel, sendWorkerPreview, type WorkerCard } from "../../core/workerCarousel.ts";
 
 const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:CommandContext)=>{
   const r=workerReward(kind,w);
@@ -176,7 +176,11 @@ export default {
         return {kind:k,title:def.label,body:lines.join("\n"),buttonId:prefix+"worker "+(upgrading?"info":"mejorar")+" "+k,buttonLabel:upgrading?"Ver estado":"Ver mejoras"};
       });
       const summary=[upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",...activity,"💰 "+formatMoney(balance,ctx)+" · 🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS].join("\n");
-      if(cards.length===1)return ctx.reply(frame(cards[0].title,[...activity,...cards[0].body.split("\n")]));
+      if(cards.length===1){
+        const text=frame(cards[0].title,[...activity,...cards[0].body.split("\n")]);
+        if(await sendWorkerPreview(ctx,cards[0],text))return;
+        return ctx.reply(text);
+      }
       if(await sendWorkerCarousel(ctx,summary,cards))return;
       return ctx.reply(frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
         ...activity,"💰 "+formatMoney(balance,ctx)+" · 🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,
