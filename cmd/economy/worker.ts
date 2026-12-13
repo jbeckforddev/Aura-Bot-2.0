@@ -261,7 +261,7 @@ export default {
       });
       const intro=frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
         ...activity,"💰 "+formatMoney(balance,ctx),"🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,
-        "","Desliza · Ver ficha o Mejoras."
+        "Desliza · Ver ficha o Mejoras."
       ]);
       if(await sendWorkerCarousel(ctx,intro,slides))return;
       return respond(summary);
