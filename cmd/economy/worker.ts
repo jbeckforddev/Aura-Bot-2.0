@@ -194,11 +194,14 @@ export default {
       const {state,payout,balance,note,token,now}=result;
       // Manual interaction also drains one durable discovery when the group permits Gacha.
       // Automatic delivery still runs even with notices disabled.
+      let discovered=0,discoveredElsewhere=false;
       if(!token&&state.finds?.length){
         try{
           const delivered=deliverWorkerDiscovery(ctx.sender,ctx.from,ctx.sender);
           if(delivered){
             state.finds=state.finds.filter(f=>f.id!==delivered.find.id);
+            if(delivered.receipt.group===ctx.from)discovered=delivered.receipt.cards.length;
+            else discoveredElsewhere=true;
             try{await sendWorkerDiscovery(ctx,delivered,ctx.sender);}catch(error){console.warn("[worker-discovery] Aviso no enviado:",error);}
           }
         }catch(error){console.warn("[worker-discovery] Hallazgo pendiente:",error);}
@@ -217,6 +220,8 @@ export default {
       if(payout.coins) activity.push("💰 +"+formatMoney(payout.coins,ctx));
       if(payout.xp) activity.push("✦ +"+payout.xp+" EXP");
       if(payout.materials) activity.push("🎒 +"+payout.materials+" materiales anteriores");
+      if(discovered)activity.push("🎒 +"+discovered+" personaje(s) añadido(s) a tu harén");
+      if(discoveredElsewhere)activity.push("🎒 Hallazgo ya entregado en el grupo anterior.");
       if(state.finds?.length)activity.push("🎴 "+state.finds.reduce((sum,f)=>sum+f.count,0)+" personaje(s) pendiente(s) de entrega");
       if(payout.tickets) activity.push("🎟️ +"+payout.tickets+" pases");
       for(const j of payout.jackpots??[]){
