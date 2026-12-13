@@ -19,19 +19,21 @@ test("unsupported transport returns false for plain text fallback",async()=>{
   assert.equal(await sendWorkerPreview({sock:{}},{kind:"menu",title:"Trabajadores"},"Texto"),false);
 });
 
-test("text-only cards roundtrip without media and use read-only commands",()=>{
+test("native carousel has a real imageMessage for every card and read-only buttons",()=>{
   const entries=["minero","hacker","recolector","explorador"].map(kind=>({kind,title:kind,body:"Aura Reed "+kind,buttonId:".worker info "+kind,buttonLabel:"Ver"}));
-  const wire=proto.Message.encode(buildWorkerCarousel("Trabajadores",entries)).finish();
+  const media=entries.map((e,i)=>({directPath:"/test/"+i,mediaKey:new Uint8Array(32).fill(i+1),fileSha256:new Uint8Array(32),fileEncSha256:new Uint8Array(32),mimetype:"image/jpeg",width:960,height:320}));
+  const wire=proto.Message.encode(buildWorkerCarousel("Trabajadores",entries,media)).finish();
   const decoded=proto.Message.decode(wire);
   const cards=decoded.viewOnceMessage.message.interactiveMessage.carouselMessage.cards;
   assert.equal(cards.length,4);
   for(let i=0;i<4;i++){
-    assert.equal(cards[i].header.hasMediaAttachment,false);
-    assert.ok(!cards[i].header.imageMessage&&!cards[i].header.jpegThumbnail&&!cards[i].header.videoMessage);
+    assert.equal(cards[i].header.hasMediaAttachment,true);
+    assert.equal(cards[i].header.imageMessage.directPath,media[i].directPath);
+    assert.ok(!cards[i].header.jpegThumbnail&&!cards[i].header.videoMessage);
     assert.equal(cards[i].body.text,entries[i].body);
     assert.equal(JSON.parse(cards[i].nativeFlowMessage.buttons[0].buttonParamsJson).id,entries[i].buttonId);
   }
-  assert.ok(wire.length<5000);
+  assert.throws(()=>buildWorkerCarousel("Trabajadores",entries,[]));
 });
 test("missing carousel transport falls back to the already-sent summary",async()=>{
   assert.equal(await sendWorkerCarousel({sock:{}},"Trabajadores",[]),false);
