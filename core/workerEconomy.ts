@@ -1,9 +1,9 @@
 // Pure worker progression; timestamps are persisted, not scheduled per socket.
 export const WORKERS = {
-  minero: { label: "⛏️ Minero", cost: 30000, minutes: 720, coins: 6000, xp: 15, tickets: 0, upgrades: ["Transporte", "Excavadora", "Blindaje"] },
-  hacker: { label: "💻 Hacker", cost: 35000, minutes: 840, coins: 2500, xp: 90, tickets: 0, upgrades: ["Procesador", "Servidor", "Cifrado"] },
-  recolector: { label: "🎒 Recolector", cost: 20000, minutes: 360, coins: 4500, xp: 50, tickets: 0, upgrades: ["Mochila", "Herramientas", "Radar"] },
-  explorador: { label: "🎴 Explorador", cost: 45000, minutes: 1200, coins: 1500, xp: 25, tickets: 1, upgrades: ["Mapa", "Brújula", "Equipo"] },
+  minero: { label: "⛏️ Minero", cost: 30000, minutes: 1440, coins: 6000, xp: 15, tickets: 0, upgrades: ["Transporte", "Excavadora", "Blindaje"] },
+  hacker: { label: "💻 Hacker", cost: 35000, minutes: 1200, coins: 2500, xp: 90, tickets: 0, upgrades: ["Procesador", "Servidor", "Cifrado"] },
+  recolector: { label: "🎒 Recolector", cost: 20000, minutes: 960, coins: 4500, xp: 50, tickets: 0, upgrades: ["Mochila", "Herramientas", "Radar"] },
+  explorador: { label: "🎴 Explorador", cost: 45000, minutes: 1800, coins: 1500, xp: 25, tickets: 1, upgrades: ["Mapa", "Brújula", "Equipo"] },
 } as const;
 export const UPGRADES = ["velocidad","produccion","seguridad"] as const;
 export type WorkerKind = keyof typeof WORKERS;
@@ -25,8 +25,9 @@ export function recoverPass(state:WorkerState,now:number,hasDraw:(p:WorkerPendin
   return refund;
 }
 export const MAX_LEVEL = 10;
-export const CYCLE_VERSION = 2;
-export const SPEED_STEP = 6;
+export const CYCLE_VERSION = 3;
+export const SPEED_REDUCTIONS = [0,14,28,42,51,60] as const;
+const V2_MINUTES:Record<WorkerKind,number> = {minero:720,hacker:840,recolector:360,explorador:1200};
 const LEGACY_MINUTES:Record<WorkerKind,number> = {minero:180,hacker:120,recolector:240,explorador:480};
 export const MAX_TICKETS = 5;
 export const MAX_CYCLES = 8;
@@ -39,7 +40,7 @@ export function workerDrawAllowed(restricted: unknown, categories: unknown, name
 export function isKind(s:string): s is WorkerKind { return Object.hasOwn(WORKERS,s); }
 export function isUpgrade(s:string): s is Upgrade { return (UPGRADES as readonly string[]).includes(s); }
 export function interval(kind:WorkerKind,w:Worker):number {
-  return Math.round(WORKERS[kind].minutes * 60000 * (100 - w.velocidad*SPEED_STEP)/100);
+  return Math.round(WORKERS[kind].minutes * 60000 * (100 - (SPEED_REDUCTIONS[w.velocidad] ?? 0))/100);
 }
 export function upgradeCost(kind:WorkerKind,w:Worker,upgrade:Upgrade):number {
   return Math.ceil(WORKERS[kind].cost / 2) * (w[upgrade]+1);
@@ -84,7 +85,9 @@ export function settleWorkers(state:WorkerState,now:number) {
     const w=state.roster[kind]; if(!w) continue;
     const migrating=w.cycleVersion!==CYCLE_VERSION;
     // Settle already earned old cycles before moving the unfinished cycle to the new schedule.
-    const period=migrating?Math.round(LEGACY_MINUTES[kind]*60000*(100-w.velocidad*8)/100):interval(kind,w);
+    const period=!migrating?interval(kind,w):w.cycleVersion===2
+      ?Math.round(V2_MINUTES[kind]*60000*(100-w.velocidad*6)/100)
+      :Math.round(LEGACY_MINUTES[kind]*60000*(100-w.velocidad*8)/100);
     const elapsed=w.next<=now?1+Math.floor((now-w.next)/period):0;
     const cycles=Math.min(elapsed,MAX_CYCLES);
     const reward=workerReward(kind,w);

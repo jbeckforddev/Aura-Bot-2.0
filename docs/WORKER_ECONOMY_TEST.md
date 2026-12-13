@@ -15,3 +15,6 @@ Comprar un trabajador existente sube su nivel general hasta 10. Precio del sigui
 
 ## Ciclos largos (v2)
 Minero 12 h; hacker 14 h; recolector 6 h; explorador 20 h. Velocidad resta 6% del ciclo base por nivel, máximo 30%. Nivel general y otras mejoras no alteran el tiempo. Al primer cobro/consulta de cada perfil anterior se liquidan los ciclos antiguos ya vencidos (límite existente de 8), se conserva la fracción de progreso del ciclo pendiente y se persiste cycleVersion=2 en la misma transacción. No se modifican precios, recompensas por ciclo, pases ni otras reglas económicas.
+
+## Ciclos v3
+Sustituye v2: minero 24 h, hacker 20 h, recolector 16 h, explorador 30 h. Reducciones de velocidad acumuladas: 0%, 14%, 28%, 42%, 51%, 60%. Se reconocen perfiles sin versión (v1) y v2, liquidando ciclos vencidos con su intervalo previo y escalando únicamente la espera restante al nuevo intervalo. Se conserva el límite de acumulación y el resto de la economía.

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { WORKERS, readWorkers, newWorker, interval, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, MAX_LEVEL, CYCLE_VERSION, MAX_CYCLES, MAX_TICKETS, workerDrawAllowed, reservePass, recoverPass, RESERVATION_MS } from "../core/workerEconomy.ts";
+import { WORKERS, readWorkers, newWorker, interval, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, MAX_LEVEL, CYCLE_VERSION, SPEED_REDUCTIONS, MAX_CYCLES, MAX_TICKETS, workerDrawAllowed, reservePass, recoverPass, RESERVATION_MS } from "../core/workerEconomy.ts";
 test("payout once; multiple sockets observe same stored next timestamp",()=>{
   const now=1000000000;
   const s=readWorkers(null);s.roster.minero=newWorker("minero",now);
@@ -113,7 +113,7 @@ test("minero rewards at level two and settlement are correct",()=>{
 });
 
 test("long cycles stay significant even with maximum speed",()=>{
-  const expected={minero:[720,504],hacker:[840,588],recolector:[360,252],explorador:[1200,840]};
+  const expected={minero:[1440,576],hacker:[1200,480],recolector:[960,384],explorador:[1800,720]};
   for(const kind of Object.keys(WORKERS)){
     const w=newWorker(kind,1000000000);
     assert.equal(interval(kind,w),expected[kind][0]*60000);
@@ -126,7 +126,7 @@ test("migration preserves remaining progress and happens only once",()=>{
   const now=1000000000;
   const state=readWorkers({roster:{minero:{level:2,velocidad:0,produccion:0,seguridad:0,next:now+90*60000}}});
   assert.deepEqual(settleWorkers(state,now),{coins:0,xp:0,tickets:0});
-  assert.equal(state.roster.minero.next,now+360*60000);
+  assert.equal(state.roster.minero.next,now+720*60000);
   assert.equal(state.roster.minero.cycleVersion,CYCLE_VERSION);
   const restored=readWorkers(JSON.parse(JSON.stringify(state)));
   settleWorkers(restored,now+60000);
@@ -136,6 +136,27 @@ test("migration pays completed legacy cycles exactly once",()=>{
   const now=1000000000;
   const state=readWorkers({roster:{minero:{level:1,velocidad:0,produccion:0,seguridad:0,next:now-180*60000}}});
   assert.equal(settleWorkers(state,now).coins,9600);
-  assert.equal(state.roster.minero.next,now+720*60000);
+  assert.equal(state.roster.minero.next,now+1440*60000);
   assert.equal(settleWorkers(state,now).coins,0);
+});
+
+test("all five speed reductions are significant but have diminishing returns",()=>{
+  const w=newWorker("minero",1000000000);
+  assert.deepEqual(SPEED_REDUCTIONS,[0,14,28,42,51,60]);
+  for(let i=0;i<=5;i++){
+    w.velocidad=i;
+    assert.equal(interval("minero",w),1440*60000*(100-SPEED_REDUCTIONS[i])/100);
+  }
+});
+test("v2 migration preserves fractional progress, payouts and does not repeat",()=>{
+  const now=1000000000;
+  const s=readWorkers({roster:{minero:{level:2,velocidad:3,produccion:0,seguridad:0,next:now+720*60000*.82/2,cycleVersion:2}}});
+  assert.equal(settleWorkers(s,now).coins,0);
+  assert.equal(s.roster.minero.next,now+1440*60000*.58/2);
+  assert.equal(s.roster.minero.cycleVersion,3);
+  const due=s.roster.minero.next;
+  assert.equal(settleWorkers(readWorkers(JSON.parse(JSON.stringify(s))),now+60000).coins,0);
+  assert.equal(s.roster.minero.next,due);
+  assert.equal(settleWorkers(s,due).coins,5760);
+  assert.equal(settleWorkers(s,due).coins,0);
 });
