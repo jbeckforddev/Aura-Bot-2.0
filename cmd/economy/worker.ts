@@ -201,9 +201,9 @@ export default {
         ...cards.map(c=>{const w=state.roster[c.kind];return c.title+": "+(w?"Nv. "+w.level+(upgrading?" · ⚡"+w.velocidad+"/5 💰"+w.produccion+"/5 🛡️"+w.seguridad+"/5":" · "+rewardText(c.kind,w,ctx)):"Sin contratar");}),
         "", "Detalles: "+prefix+"worker "+(upgrading?"mejorar":"info")+" <tipo>"
       ]);
-      // Link preview and native image carousel are separate messages.
+      // Native carousel is the sole response; its body carries the compact overview.
+      // LinkPreview is reserved for individual worker details.
       if(textOnly)return ctx.reply(summary);
-      if(!await sendWorkerPreview(ctx,{kind:"menu",title:upgrading?"MEJORAS":"TRABAJADORES"},summary))await ctx.reply(summary);
       const slides=cards.map(card=>{
         const k=card.kind,w=state.roster[k],def=WORKERS[k];
         const lines:string[]=[roles[k]];
@@ -221,8 +221,12 @@ export default {
           {id:prefix+"worker mejorar "+k,label:"Mejoras"}
         ]};
       });
-      await sendWorkerCarousel(ctx,"Desliza · Ver ficha o Mejoras.",slides);
-      return;
+      const intro=frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
+        ...activity,"💰 "+formatMoney(balance,ctx),"🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,
+        "Desliza · Ver ficha o Mejoras."
+      ]);
+      if(await sendWorkerCarousel(ctx,intro,slides))return;
+      return ctx.reply(summary);
     }catch(error){
       console.error("[worker] No fue posible completar la operación:",error);
       return ctx.reply(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐅𝐀𝐋𝐋𝐈𝐃𝐀",["No fue posible completar la operación."]));

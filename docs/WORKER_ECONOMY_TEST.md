@@ -27,3 +27,6 @@ La captura del usuario confirma que el cliente rechaza carruseles sin medios. La
 
 ## Tarjetas compactas y navegación doble
 El carrusel conserva medios compatibles pero elimina marcos repetidos y líneas vacías por tarjeta. Cada tarjeta contiene un resumen de cinco líneas como máximo y botones Ver ficha / Mejoras, ambos de consulta. La ficha de mejoras con LinkPreview explica cada atributo, indica los costes actuales y comandos exactos para aplicar mejoras o subir nivel; abrir una ficha no compra mejoras. Se conserva el resumen general y la alternativa texto. Validar los dos botones en WhatsApp real.
+
+## Un solo mensaje y marco compacto
+Las consultas generales info/mejorar envían exclusivamente el carrusel nativo, con saldo, materiales, pases y actividad en su cuerpo principal. Se elimina el envío separado de portada LinkPreview; el archivo cover.jpg se conserva. Cada tarjeta mantiene su imagen y título nativos, marco compacto Aura Reed y pie Economy, sin repetir nombre ni atributos extendidos; conserva los dos botones. Las fichas individuales siguen usando LinkPreview. Si falla el transporte se devuelve un único resumen en texto, también accesible con texto. No se cambia la economía. Verificar el renderizado real en WhatsApp.

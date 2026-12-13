@@ -55,18 +55,21 @@ export async function sendWorkerPreview(ctx:CommandContext,card:PreviewCard,text
   }catch(error){cache.delete(card.kind+":thumbnail-link");console.warn("[worker-preview] Vista de texto:",error);return false;}
 }
 
+export function decorateWorkerCard(body:string):string{
+  return ["╭〔 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣",...body.split("\n").map(line=>line?"┃ "+line:"┃")].join("\n");
+}
 export function buildWorkerCarousel(body:string,entries:readonly WorkerCard[],media:readonly proto.Message.IImageMessage[]):proto.IMessage{
   if(entries.length!==media.length||media.some(m=>!m.directPath||!m.mediaKey))throw new Error("Missing carousel image media");
   const I=proto.Message.InteractiveMessage;
   const cards=entries.map((item,i)=>I.create({
     header:I.Header.create({title:item.title,hasMediaAttachment:true,imageMessage:media[i]}),
-    body:I.Body.create({text:item.body}),
+    body:I.Body.create({text:decorateWorkerCard(item.body)}),
     footer:I.Footer.create({text:"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"}),
     nativeFlowMessage:I.NativeFlowMessage.create({buttons:(item.buttons??[{id:item.buttonId,label:item.buttonLabel}]).map(button=>({name:"quick_reply",buttonParamsJson:JSON.stringify({display_text:button.label,id:button.id})})),messageParamsJson:"{}",messageVersion:2})
   }));
   const interactive=I.create({
     body:I.Body.create({text:body}),header:I.Header.create({hasMediaAttachment:false}),
-    footer:I.Footer.create({text:"𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 · Desliza"}),
+    
     carouselMessage:I.CarouselMessage.create({cards,messageVersion:1,carouselCardType:1})
   });
   return {viewOnceMessage:{message:{messageContextInfo:{deviceListMetadata:{},deviceListMetadataVersion:2},interactiveMessage:interactive}}};
@@ -85,5 +88,5 @@ export async function sendWorkerCarousel(ctx:CommandContext,body:string,entries:
     if(!message.message||!message.key.id)return false;
     await ctx.sock.relayMessage(ctx.from,message.message,{messageId:message.key.id,additionalNodes:[{tag:"biz",attrs:{},content:[{tag:"interactive",attrs:{type:"native_flow",v:"1"},content:[{tag:"native_flow",attrs:{v:"9",name:"mixed"}}]}]}]});
     return true;
-  }catch(error){for(const entry of entries)cache.delete(entry.kind+":image");console.warn("[worker-carousel] El resumen ya está disponible:",error);return false;}finally{carouselBusy=false;}
+  }catch(error){for(const entry of entries)cache.delete(entry.kind+":image");console.warn("[worker-carousel] Se usará el resumen de texto:",error);return false;}finally{carouselBusy=false;}
 }
