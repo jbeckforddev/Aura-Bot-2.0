@@ -30,3 +30,6 @@ El carrusel conserva medios compatibles pero elimina marcos repetidos y líneas 
 
 ## Un solo mensaje y marco compacto
 Las consultas generales info/mejorar envían exclusivamente el carrusel nativo, con saldo, materiales, pases y actividad en su cuerpo principal. Se elimina el envío separado de portada LinkPreview; el archivo cover.jpg se conserva. Cada tarjeta mantiene su imagen y título nativos, marco compacto Aura Reed y pie Economy, sin repetir nombre ni atributos extendidos; conserva los dos botones. Las fichas individuales siguen usando LinkPreview. Si falla el transporte se devuelve un único resumen en texto, también accesible con texto. No se cambia la economía. Verificar el renderizado real en WhatsApp.
+
+## LinkPreview para todas las respuestas normales de Worker
+`.worker`, `cobrar`, ayuda y errores generales usan la portada `cover.jpg`; compras, mejoras, consultas individuales y errores asociados usan el trabajador indicado. Canje Gacha usa Explorador para sus confirmaciones y avisos, conservando la carta de personaje normal. Las consultas generales con carrusel siguen enviando un solo carrusel, sin portada extra; si falla el envío, se intenta un único resumen con portada y se recurre a texto si no se puede enviar el preview. La opción explícita `texto` se conserva sin medios para compatibilidad. No se altera la economía ni el sistema de Gacha.
