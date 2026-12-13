@@ -88,17 +88,20 @@ export function readWorkers(raw:unknown):WorkerState {
   const pending=p && typeof p.token==="string" && typeof p.group==="string" && Number.isSafeInteger(p.until) && p.until>0 && (p.messageId===undefined||typeof p.messageId==="string") && (p.userId===undefined||typeof p.userId==="string") ? {...p}:undefined;
   return {roster,materials,tickets:Number.isSafeInteger(tickets)?Math.min(MAX_TICKETS,Math.max(0,tickets)):0,lastRedeem:Number.isSafeInteger(lastRedeem)&&lastRedeem>=0?lastRedeem:0,...(pending?{pending}:{})};
 }
+export function workerCyclePeriod(kind:WorkerKind,w:Worker):number{
+  return w.cycleVersion===CYCLE_VERSION?interval(kind,w):w.cycleVersion===3
+      ?Math.round(WORKERS[kind].minutes*60000*(100-(SPEED_REDUCTIONS[w.velocidad]??0))/100)
+      :w.cycleVersion===2
+      ?Math.round(V2_MINUTES[kind]*60000*(100-w.velocidad*6)/100)
+      :Math.round(LEGACY_MINUTES[kind]*60000*(100-w.velocidad*8)/100);
+}
 export function settleWorkers(state:WorkerState,now:number) {
   let coins=0,xp=0,tickets=0,materials=0;
   for(const kind of Object.keys(WORKERS) as WorkerKind[]){
     const w=state.roster[kind]; if(!w) continue;
     const migrating=w.cycleVersion!==CYCLE_VERSION;
     // Settle already earned old cycles before moving the unfinished cycle to the new schedule.
-    const period=!migrating?interval(kind,w):w.cycleVersion===3
-      ?Math.round(WORKERS[kind].minutes*60000*(100-(SPEED_REDUCTIONS[w.velocidad]??0))/100)
-      :w.cycleVersion===2
-      ?Math.round(V2_MINUTES[kind]*60000*(100-w.velocidad*6)/100)
-      :Math.round(LEGACY_MINUTES[kind]*60000*(100-w.velocidad*8)/100);
+    const period=workerCyclePeriod(kind,w);
     const elapsed=w.next<=now?1+Math.floor((now-w.next)/period):0;
     const cycles=Math.min(elapsed,MAX_CYCLES);
     const reward=workerReward(kind,w);
