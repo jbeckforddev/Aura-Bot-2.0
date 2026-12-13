@@ -104,11 +104,19 @@ export default {
   description:"Contrata, mejora y cobra trabajadores de monedas, experiencia, materiales y gacha.",
   groupOnly:true,
   async run(ctx:CommandContext){
-    if(!ctx.isGroup) return ctx.reply("Disponible en grupos.");
     const prefix=ctx.usedPrefix||ctx.prefix||".";
     const [action="",kind="",upgrade=""]=ctx.args.map(x=>x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""));
+    const textOnly=(action==="info"||action==="mejorar")&&kind==="texto"&&ctx.args.length===2;
+    const selected=action==="canjear"?"explorador":(["info","comprar","mejorar"].includes(action)&&isKind(kind)?kind:"menu");
+    const previewCard={kind:selected,title:selected==="menu"?"TRABAJADORES":WORKERS[selected].label} as const;
+    // One response: use LinkPreview for the relevant worker (or general cover), with text fallback.
+    const respond=async(text:string)=>{
+      if(!textOnly&&await sendWorkerPreview(ctx,previewCard,text))return;
+      return ctx.reply(text);
+    };
+    if(!ctx.isGroup)return respond(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",["Disponible en grupos."]));
     if(!["info","comprar","mejorar","cobrar","canjear"].includes(action)){
-      return ctx.reply(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
+      return respond(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
         "*"+prefix+"worker info [tipo|texto]* · Ver trabajadores",
         "*"+prefix+"worker comprar <tipo>* · Contratar/subir nivel",
         "*"+prefix+"worker mejorar [tipo|texto] [mejora]* · Ver/aplicar mejoras",
@@ -122,27 +130,27 @@ export default {
     if(action==="canjear") {
       const group=ctx.db.getGroup(ctx.from);
       if(!workerDrawAllowed(group.restrictedCommands ?? group.data?.restrictedCommands, group.catBlocked ?? group.data?.catBlocked, [...rollWaifu.name,"claim","c"])) {
-        return ctx.reply(frame("𝐆𝐀𝐂𝐇𝐀 𝐁𝐋𝐎𝐐𝐔𝐄𝐀𝐃𝐎",["El sorteo o claim está restringido en este grupo. Tu pase no se consumió."]));
+        return respond(frame("𝐆𝐀𝐂𝐇𝐀 𝐁𝐋𝐎𝐐𝐔𝐄𝐀𝐃𝐎",["El sorteo o claim está restringido en este grupo. Tu pase no se consumió."]));
       }
     }
     const overview=action==="info"||(action==="mejorar"&&ctx.args.length<=2);
-    const textOnly=overview&&kind==="texto"&&ctx.args.length===2;
+
     if((action==="comprar"&&(ctx.args.length!==2||!isKind(kind)))||
        (action==="mejorar"&&(ctx.args.length>3||(ctx.args.length>=2&&!isKind(kind)&&!textOnly)||(ctx.args.length===3&&!isUpgrade(upgrade))))||
        (action==="info"&&(ctx.args.length>2||(ctx.args.length===2&&!isKind(kind)&&!textOnly)))||
        (["cobrar","canjear"].includes(action)&&ctx.args.length!==1))
-      return ctx.reply(frame("𝐔𝐒𝐎 𝐈𝐍𝐕Á𝐋𝐈𝐃𝐎",["Consulta "+prefix+"worker para conocer la sintaxis."]));
+      return respond(frame("𝐔𝐒𝐎 𝐈𝐍𝐕Á𝐋𝐈𝐃𝐎",["Consulta "+prefix+"worker para conocer la sintaxis."]));
     try{
       const result=mutate(ctx,overview?"info":action,kind,upgrade);
-      if(result.duplicate) return ctx.reply(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐑𝐄𝐆𝐈𝐒𝐓𝐑𝐀𝐃𝐀",["El mensaje ya fue procesado o no tiene identificador válido."]));
+      if(result.duplicate) return respond(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐑𝐄𝐆𝐈𝐒𝐓𝐑𝐀𝐃𝐀",["El mensaje ya fue procesado o no tiene identificador válido."]));
       const {state,payout,balance,note,token,now}=result;
       if(token){
         let sent=false;
-        try {sent=(await rollWaifu.run(ctx,(id,c,i)=>commitDraw(ctx,token,id,c,i)))===true;}
+        try {sent=(await rollWaifu.run({...ctx,reply:content=>typeof content==="string"?respond(frame("𝐆𝐀𝐂𝐇𝐀",[content])):ctx.reply(content)},(id,c,i)=>commitDraw(ctx,token,id,c,i)))===true;}
         finally {
           if(!sent) editReservation(ctx,token,s=>{recoverPass(s,Date.now(),p=>receipt(ctx,p),token);return true;});
         }
-        if(sent) return ctx.reply(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim.","Pases restantes al canjear: "+state.tickets]));
+        if(sent) return respond(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim.","Pases restantes al canjear: "+state.tickets]));
         return;
       }
       const activity:string[]=[];
@@ -154,7 +162,7 @@ export default {
       if(!overview){
         if(!activity.length) activity.push(action==="cobrar"?"No hay recompensas pendientes.":"Sin cambios.");
         if(action==="comprar"||action==="mejorar"||payout.coins)activity.push("Saldo: "+formatMoney(balance,ctx));
-        return ctx.reply(frame(action==="cobrar"?"𝐂𝐎𝐁𝐑𝐎":action==="comprar"?"𝐂𝐎𝐌𝐏𝐑𝐀":action==="mejorar"?"𝐌𝐄𝐉𝐎𝐑𝐀":"𝐆𝐀𝐂𝐇𝐀",activity));
+        return respond(frame(action==="cobrar"?"𝐂𝐎𝐁𝐑𝐎":action==="comprar"?"𝐂𝐎𝐌𝐏𝐑𝐀":action==="mejorar"?"𝐌𝐄𝐉𝐎𝐑𝐀":"𝐆𝐀𝐂𝐇𝐀",activity));
       }
       const upgrading=action==="mejorar";
       const kinds=isKind(kind)?[kind]:Object.keys(WORKERS).filter(isKind);
@@ -193,8 +201,7 @@ export default {
       
       if(cards.length===1){
         const text=frame(cards[0].title,[...activity,...cards[0].body.split("\n"),"", "Ver "+(upgrading?"estado":"mejoras")+": "+cards[0].buttonId]);
-        if(await sendWorkerPreview(ctx,cards[0],text))return;
-        return ctx.reply(text);
+        return respond(text);
       }
       const summary=frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
         ...activity,"💰 "+formatMoney(balance,ctx),"🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,"",
@@ -202,7 +209,7 @@ export default {
         "", "Detalles: "+prefix+"worker "+(upgrading?"mejorar":"info")+" <tipo>"
       ]);
       // Native carousel is the sole response; its body carries the compact overview.
-      // LinkPreview is reserved for individual worker details.
+      // Non-carousel replies use the matching preview; explicit texto remains media-free.
       if(textOnly)return ctx.reply(summary);
       const slides=cards.map(card=>{
         const k=card.kind,w=state.roster[k],def=WORKERS[k];
@@ -226,10 +233,10 @@ export default {
         "Desliza · Ver ficha o Mejoras."
       ]);
       if(await sendWorkerCarousel(ctx,intro,slides))return;
-      return ctx.reply(summary);
+      return respond(summary);
     }catch(error){
       console.error("[worker] No fue posible completar la operación:",error);
-      return ctx.reply(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐅𝐀𝐋𝐋𝐈𝐃𝐀",["No fue posible completar la operación."]));
+      return respond(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐅𝐀𝐋𝐋𝐈𝐃𝐀",["No fue posible completar la operación."]));
     }
   },
 };
