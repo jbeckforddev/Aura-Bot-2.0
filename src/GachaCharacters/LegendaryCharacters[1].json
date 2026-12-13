@@ -55,5 +55,18 @@
       {"id": 149, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/9.jpeg"},
       {"id": 150, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/10.jpeg"}
     ]
+  },
+  "Sakura Miku": {
+    "name": "Sakura Miku",
+    "rarity": "Legendary",
+    "type": "Support",
+    "source": "VOCALOID / Piapro Characters",
+    "value": 8000,
+    "img": [
+      {
+        "id": 171,
+        "url": "https://piapro.net/intl/images/official_cos_sakuramiku.jpg"
+      }
+    ]
   }
 }

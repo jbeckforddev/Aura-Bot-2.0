@@ -1374,6 +1374,35 @@ const USER_COUNT_TTL = 60_000;
 let userCountCache = 0;
 let userCountExpiresAt = 0;
 
+// A stable incoming message ID prevents duplicate grants across linked sockets.
+export function recordEconomyGrant(operation: string, actor: string, target: string, amount: number): boolean {
+  db_instance.exec("CREATE TABLE IF NOT EXISTS EconomyOwnerGrants (operation TEXT PRIMARY KEY, actor TEXT NOT NULL, target TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount > 0), created_at INTEGER NOT NULL)");
+  return db_instance.prepare("INSERT OR IGNORE INTO EconomyOwnerGrants(operation, actor, target, amount, created_at) VALUES (?, ?, ?, ?, ?)").run(operation, actor, target, amount, Date.now()).changes === 1;
+}
+
+// Worker mutation receipts share the same SQLite transaction as wallet and upgrades.
+export function recordWorkerOperation(operation:string,actor:string,action:string):boolean {
+  db_instance.exec("CREATE TABLE IF NOT EXISTS EconomyWorkerOperations (operation TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, created_at INTEGER NOT NULL)");
+  return db_instance.prepare("INSERT OR IGNORE INTO EconomyWorkerOperations(operation,actor,action,created_at) VALUES (?,?,?,?)").run(operation,actor,action,Date.now()).changes===1;
+}
+
+// Serialize new economy mutations on Aura.db and discard stale user snapshots.
+export function withEconomyTransaction<T>(jid: string, action: () => T): T {
+  const keys = new Set<string>([jid, normalizeJid(jid)]);
+  const clear = () => { for (const key of keys) invalidateUserDbCache(key); };
+  try {
+    return db_instance.transaction(() => {
+      const row = getUserRow(jid);
+      if (row?.jid) keys.add(row.jid);
+      if (row?.lid) keys.add(row.lid);
+      clear();
+      return action();
+    }).immediate();
+  } finally {
+    clear();
+  }
+}
+
 export const db: IDatabase = {
   getUserCount(): number {
     const now = Date.now();

@@ -8,6 +8,7 @@ import {
   proto,
 } from "baileys";
 import { cmdLog } from "./core/logger.ts";
+import { canGrantGlobalCoins } from "./core/globalCoinOwnerPolicy.ts";
 import { hasVideoMute, isVideoMessage } from "./core/muteVideo.mjs";
 import {
   fytBold,
@@ -1312,6 +1313,7 @@ async function handleMessageInternal(
       usedPrefix,
       modPrefix,
       isOwner,
+      canGrantGlobalCoins: cmdName === "addcoins" && canGrantGlobalCoins(senderRoles.owner),
       isCoOwner,
       isMod,
       isPremium,
