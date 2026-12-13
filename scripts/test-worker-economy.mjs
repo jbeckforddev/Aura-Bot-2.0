@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { WORKERS, readWorkers, newWorker, interval, settleWorkers, improveWorker, upgradeCost, MAX_CYCLES, MAX_TICKETS, workerDrawAllowed, reservePass, recoverPass, RESERVATION_MS } from "../core/workerEconomy.ts";
+import { WORKERS, readWorkers, newWorker, interval, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, MAX_LEVEL, MAX_CYCLES, MAX_TICKETS, workerDrawAllowed, reservePass, recoverPass, RESERVATION_MS } from "../core/workerEconomy.ts";
 test("payout once; multiple sockets observe same stored next timestamp",()=>{
   const now=1000000000;
   const s=readWorkers(null);s.roster.minero=newWorker("minero",now);
@@ -77,4 +77,37 @@ test("receipt identity survives a change in resolved JID",()=>{
   assert.equal(restored.pending.userId,"123@lid");
   assert.equal(recoverPass(restored,now+RESERVATION_MS,p=>p.userId==="123@lid"&&p.messageId==="wa"),false);
   assert.equal(restored.tickets,0);
+});
+
+test("general level is independent of each upgrade and does not reset next payment",()=>{
+  for(const kind of Object.keys(WORKERS)){
+    const now=1000000000,w=newWorker(kind,now),due=w.next;
+    assert.equal(w.level,1);
+    assert.equal(levelCost(kind,w),WORKERS[kind].cost);
+    const base=workerReward(kind,w);
+    levelUpWorker(w);
+    assert.equal(w.level,2);assert.equal(w.next,due);
+    assert.deepEqual([w.velocidad,w.produccion,w.seguridad],[0,0,0]);
+    assert.equal(levelCost(kind,w),WORKERS[kind].cost*2);
+    assert.ok(workerReward(kind,w).coins>base.coins);
+    assert.ok(workerReward(kind,w).xp>base.xp);
+    improveWorker(kind,w,"produccion",now);assert.equal(w.level,2);
+    assert.equal(w.produccion,1);
+    while(w.level<MAX_LEVEL)levelUpWorker(w);
+    assert.throws(()=>levelUpWorker(w));
+  }
+});
+test("legacy displayed level and upgrades are preserved across migration and restart",()=>{
+  const old={roster:{minero:{velocidad:2,produccion:4,seguridad:1,next:1000000000}},tickets:2,lastRedeem:0};
+  const s=readWorkers(old),w=s.roster.minero;
+  assert.equal(w.level,3);assert.equal(w.next,old.roster.minero.next);
+  assert.deepEqual([w.velocidad,w.produccion,w.seguridad],[2,4,1]);
+  levelUpWorker(w);
+  assert.deepEqual(readWorkers(JSON.parse(JSON.stringify(s))),s);
+});
+test("minero rewards at level two and settlement are correct",()=>{
+  const s=readWorkers(null);const w=newWorker("minero",1000000000);s.roster.minero=w;
+  levelUpWorker(w);
+  assert.deepEqual(workerReward("minero",w),{coins:5760,xp:14});
+  assert.deepEqual(settleWorkers(s,w.next),{coins:5760,xp:14,tickets:0});
 });

@@ -8,7 +8,7 @@ export const WORKERS = {
 export const UPGRADES = ["velocidad","produccion","seguridad"] as const;
 export type WorkerKind = keyof typeof WORKERS;
 export type Upgrade = typeof UPGRADES[number];
-export type Worker = { velocidad: number; produccion: number; seguridad: number; next: number };
+export type Worker = { level: number; velocidad: number; produccion: number; seguridad: number; next: number };
 export type WorkerPending = { token:string; group:string; until:number; messageId?:string; userId?:string };
 export type WorkerState = { roster: Partial<Record<WorkerKind,Worker>>; tickets: number; lastRedeem: number; pending?:WorkerPending };
 export const RESERVATION_MS = 5*60000;
@@ -24,6 +24,7 @@ export function recoverPass(state:WorkerState,now:number,hasDraw:(p:WorkerPendin
   delete state.pending;
   return refund;
 }
+export const MAX_LEVEL = 10;
 export const MAX_TICKETS = 5;
 export const MAX_CYCLES = 8;
 export const REDEEM_DELAY = 60000;
@@ -40,8 +41,19 @@ export function interval(kind:WorkerKind,w:Worker):number {
 export function upgradeCost(kind:WorkerKind,w:Worker,upgrade:Upgrade):number {
   return Math.ceil(WORKERS[kind].cost / 2) * (w[upgrade]+1);
 }
+export function levelCost(kind:WorkerKind,w:Worker):number {
+  return WORKERS[kind].cost*w.level;
+}
+export function levelUpWorker(w:Worker):void {
+  if(w.level>=MAX_LEVEL) throw new Error("El trabajador ya está al nivel máximo.");
+  w.level++;
+}
+export function workerReward(kind:WorkerKind,w:Worker) {
+  const factor=(100+(w.level-1)*20)*(100+w.produccion*25)*(80+w.seguridad*4);
+  return {coins:Math.floor(WORKERS[kind].coins*factor/1000000),xp:Math.floor(WORKERS[kind].xp*factor/1000000)};
+}
 export function newWorker(kind:WorkerKind,now:number):Worker {
-  const w={velocidad:0,produccion:0,seguridad:0,next:0}; w.next=now+interval(kind,w); return w;
+  const w={level:1,velocidad:0,produccion:0,seguridad:0,next:0}; w.next=now+interval(kind,w); return w;
 }
 export function readWorkers(raw:unknown):WorkerState {
   const data=raw && typeof raw==="object"?raw as Record<string,unknown>:{};
@@ -50,7 +62,12 @@ export function readWorkers(raw:unknown):WorkerState {
   for(const [key,value] of Object.entries(input)){
     if(!isKind(key)||!value||typeof value!=="object") continue;
     const w=value as Worker;
-    if(UPGRADES.every(u=>Number.isInteger(w[u])&&w[u]>=0&&w[u]<=5)&&Number.isSafeInteger(w.next)&&w.next>0) roster[key]={...w};
+    if(UPGRADES.every(u=>Number.isInteger(w[u])&&w[u]>=0&&w[u]<=5)&&Number.isSafeInteger(w.next)&&w.next>0) {
+      // Preserve the level shown by previous releases, without changing purchased upgrades or payment time.
+      const legacyLevel=1+Math.floor((w.velocidad+w.produccion+w.seguridad)/3);
+      const level=Number.isInteger(w.level)&&w.level>=1&&w.level<=MAX_LEVEL?w.level:legacyLevel;
+      roster[key]={...w,level};
+    }
   }
   const tickets=Number(data.tickets);
   const lastRedeem=Number(data.lastRedeem);
@@ -65,9 +82,9 @@ export function settleWorkers(state:WorkerState,now:number) {
     const period=interval(kind,w);
     const elapsed=1+Math.floor((now-w.next)/period);
     const cycles=Math.min(elapsed,MAX_CYCLES);
-    const factor=(100+w.produccion*25)*(80+w.seguridad*4)/10000;
-    coins+=Math.floor(WORKERS[kind].coins*factor)*cycles;
-    xp+=Math.floor(WORKERS[kind].xp*factor)*cycles;
+    const reward=workerReward(kind,w);
+    coins+=reward.coins*cycles;
+    xp+=reward.xp*cycles;
     const generated=WORKERS[kind].tickets*cycles;
     const added=Math.min(generated,Math.max(0,MAX_TICKETS-state.tickets-(state.pending?1:0)));
     state.tickets+=added; tickets+=added;

@@ -9,3 +9,6 @@
 
 ## Verificación sin GitHub Actions
 En una copia de la rama de integración con dependencias instaladas: `node scripts/test-economy-sandbox.mjs`. El runner reutiliza worker.mjs y codec.mjs, copia solo archivos versionados a un directorio temporal, excluye sesiones y datos, y simula envíos por IPC. Dos procesos independientes comparten únicamente las bases nuevas de esa copia. No se instala el fixture como comando del bot. No usar .test addcoins sobre una instancia activa: el manager habitual permite acceso a la DB real. La prueba no verifica transporte real de WhatsApp ni equivale a un sandbox de seguridad frente a código hostil.
+
+## Nivel general independiente
+Comprar un trabajador existente sube su nivel general hasta 10. Precio del siguiente nivel: coste de contratación × nivel actual; +20% de monedas y EXP base por cada nivel sobre 1. Las mejoras conservan niveles 0–5, precio, velocidad y seguridad independientes. Los perfiles anteriores conservan el nivel que se mostraba, mejoras y fecha de próximo pago; los ciclos pendientes de perfiles antiguos se calculan con la fórmula nueva al primer acceso. Los pases del explorador no se multiplican. Las compras siguen protegidas por recibo idempotente y transacción SQLite.
