@@ -6,7 +6,7 @@ import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/
 import { withEconomyTransaction, recordWorkerOperation, syncWorkerNotices } from "../../database/AuraDB.ts";
 import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
-import { sendWorkerPreview, sendWorkerCarousel, type WorkerCard } from "../../core/workerCarousel.ts";
+import { sendWorkerPreview, sendWorkerCarousel, sendWorkerRepeat, type WorkerCard } from "../../core/workerCarousel.ts";
 
 const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:CommandContext)=>{
   const r=workerReward(kind,w);
@@ -72,6 +72,7 @@ function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string,guar
     let balance=user.bolsillo+payout.coins;
     let note=refunded?"Pase recuperado de una operación interrumpida.":"";
     let token:string|undefined;
+    let changed=false;
     const target=isKind(kind)?state.roster[kind]:undefined;
     const stale=guard&&(guard.operation==="contratar"?Boolean(target):guard.operation==="nivel"?(!target||target.level!==guard.rank):isUpgrade(guard.operation)?(!target||target[guard.operation]!==guard.rank):true);
     if(stale){note="Esta tarjeta ya no está actualizada. Abre Worker info nuevamente.";}
@@ -85,13 +86,13 @@ function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string,guar
           if(balance<cost) note="Necesitas "+formatMoney(cost,ctx)+" para subir de nivel.";
           else {
             balance-=cost;
-            levelUpWorker(w);
+            levelUpWorker(w);changed=true;
             note="Nivel aumentado: "+WORKERS[kind].label+" · Nv. "+w.level+"/"+MAX_LEVEL+" · -"+formatMoney(cost,ctx);
           }
         }
       }
       else if(balance<WORKERS[kind].cost) note="Necesitas "+formatMoney(WORKERS[kind].cost,ctx)+".";
-      else {balance-=WORKERS[kind].cost;state.roster[kind]=newWorker(kind,now);note="Contratado: "+WORKERS[kind].label+" · -"+formatMoney(WORKERS[kind].cost,ctx);}
+      else {balance-=WORKERS[kind].cost;state.roster[kind]=newWorker(kind,now);changed=true;note="Contratado: "+WORKERS[kind].label+" · -"+formatMoney(WORKERS[kind].cost,ctx);}
     }else if(action==="mejorar"){
       if(!isKind(kind)||!isUpgrade(upgrade)) note="Tipo o mejora inválidos.";
       else {
@@ -101,7 +102,7 @@ function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string,guar
         else {
           const cost=upgradeCost(kind,w,upgrade);
           if(balance<cost) note="Necesitas "+formatMoney(cost,ctx)+".";
-          else {balance-=cost;improveWorker(kind,w,upgrade,now);note="Mejora: "+WORKERS[kind].upgrades[UPGRADES.indexOf(upgrade)]+" · "+w[upgrade]+"/5 · -"+formatMoney(cost,ctx);}
+          else {balance-=cost;improveWorker(kind,w,upgrade,now);changed=true;note="Mejora: "+WORKERS[kind].upgrades[UPGRADES.indexOf(upgrade)]+" · "+w[upgrade]+"/5 · -"+formatMoney(cost,ctx);}
         }
       }
     }else if(action==="canjear"){
@@ -114,7 +115,7 @@ function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string,guar
     saveEconomy(ctx,ctx.sender,{...user,bolsillo:balance,coins:balance,workerEconomy:state});
     if(payout.xp>0) addEconomyXp(ctx.sender,payout.xp);
     syncNotices(ctx,state,now);
-    return {duplicate:false as const,state,payout,balance,note,token,now};
+    return {duplicate:false as const,state,payout,balance,note,token,now,changed};
   });
 }
 export default {
@@ -213,7 +214,27 @@ export default {
           }
         }
         if(action==="comprar"||action==="mejorar"||payout.coins)activity.push("Saldo: "+formatMoney(balance,ctx));
-        return respond(frame(action==="cobrar"?"𝐂𝐎𝐁𝐑𝐎":action==="comprar"?"𝐂𝐎𝐌𝐏𝐑𝐀":action==="mejorar"?"𝐌𝐄𝐉𝐎𝐑𝐀":"𝐆𝐀𝐂𝐇𝐀",activity));
+        const title=action==="cobrar"?"𝐂𝐎𝐁𝐑𝐎":action==="comprar"?"𝐂𝐎𝐌𝐏𝐑𝐀":action==="mejorar"?"𝐌𝐄𝐉𝐎𝐑𝐀":"𝐆𝐀𝐂𝐇𝐀";
+        if(guard&&result.changed&&isKind(kind)){
+          const w=state.roster[kind];
+          if(w){
+            const operation=guard.operation==="contratar"?"nivel":guard.operation;
+            const attribute=isUpgrade(operation)?operation:undefined;
+            const rank=attribute?w[attribute]:w.level;
+            const max=attribute?5:MAX_LEVEL;
+            if(rank<max){
+              const cost=attribute?upgradeCost(kind,w,attribute):levelCost(kind,w);
+              const label=attribute?["⚡ ","💰 ","🛡️ "][UPGRADES.indexOf(attribute)]+WORKERS[kind].upgrades[UPGRADES.indexOf(attribute)]:"⬆ Subir nivel";
+              const button={id:prefix+"worker accion "+kind+" "+operation+" "+rank+" "+cardOwner(ctx.sender),label};
+              activity.push("","Próxima: "+(rank+1)+"/"+max+" · "+formatMoney(cost,ctx));
+              const text=frame(title,activity);
+              if(await sendWorkerRepeat(ctx,{kind,title:WORKERS[kind].label},text,button))return;
+              // Keep the original LinkPreview and a manual alternative if native send fails.
+              activity.push("Comando: "+prefix+"worker "+(attribute?"mejorar "+kind+" "+attribute:"comprar "+kind));
+            }else activity.push("✅ "+(attribute?WORKERS[kind].upgrades[UPGRADES.indexOf(attribute)]+" al máximo.":"Nivel máximo alcanzado."));
+          }
+        }
+        return respond(frame(title,activity));
       }
       const upgrading=action==="mejorar";
       const kinds=isKind(kind)?[kind]:Object.keys(WORKERS).filter(isKind);
