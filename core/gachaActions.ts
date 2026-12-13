@@ -119,7 +119,24 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
       case "winfo":
       case "wimage": {
         const mode=parsePreviewMode(query);
-        if(!mode.query) return reply(ctx,"Uso: "+suffix(ctx,action)+" <personaje> [#ID] [--single|--text|--carousel]");
+        if(!mode.query) {
+          const command=suffix(ctx,action==="wimage"?"vw":"winfo");
+          return reply(ctx,[
+            "╭〔 🎴 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕━⬣",
+            "┃ 𝐂𝐎𝐍𝐒𝐔𝐋𝐓𝐀 𝐃𝐄 𝐏𝐄𝐑𝐒𝐎𝐍𝐀𝐉𝐄𝐒",
+            "╰━━━━━━━━━━━━⬣",
+            "",
+            "╭〔 𝐔𝐒𝐎 〕⬣",
+            "┃ "+command+" <personaje> [#ID]",
+            "┃",
+            "┃ "+command+" Miku Nakano",
+            "┃ "+command+" Miku Nakano #25",
+            "╰━━━━━━━━━━━━⬣",
+            "",
+            action==="wimage"?"Desliza para ver las variantes o indica un ID para consultar una carta.":"Consulta la información y los propietarios de las variantes.",
+            "╰〔 ⚡ 𝐆𝐀𝐂𝐇𝐀 〕⬣"
+          ].join("\n"));
+        }
         const {term,image}=readQuery(mode.query);
         const c=character(term);
         const votes=voteCount(ctx.from,c.id);
