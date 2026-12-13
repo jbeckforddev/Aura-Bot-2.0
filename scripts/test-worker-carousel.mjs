@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { proto } from "baileys";
-import { buildWorkerPreview,sendWorkerPreview,buildWorkerCarousel,sendWorkerCarousel,decorateWorkerCard } from "../core/workerCarousel.ts";
+import { buildWorkerPreview,sendWorkerPreview,buildWorkerCarousel,sendWorkerCarousel,decorateWorkerCard,buildWorkerRepeat,sendWorkerRepeat } from "../core/workerCarousel.ts";
 
 test("menu and four individual cards use extended text link preview, not interactive or image messages",()=>{
   for(const kind of ["menu","minero","hacker","recolector","explorador"]){
@@ -44,4 +44,20 @@ test("native carousel preserves variable action buttons and real images",()=>{
 });
 test("missing carousel transport returns false for text fallback",async()=>{
   assert.equal(await sendWorkerCarousel({sock:{}},"Trabajadores",[]),false);
+});
+
+test("single interactive confirmation carries the worker image and one guarded next action",()=>{
+  const button={id:".worker accion explorador nivel 3 owner",label:"⬆ Subir nivel"};
+  const media={directPath:"/test",mediaKey:new Uint8Array(32),width:960,height:320};
+  const msg=proto.Message.decode(proto.Message.encode(buildWorkerRepeat("Próxima: 4/10",button,media)).finish());
+  const i=msg.viewOnceMessage.message.interactiveMessage;
+  assert.equal(i.header.imageMessage.directPath,media.directPath);
+  assert.equal(i.body.text,"Próxima: 4/10");
+  assert.equal(i.nativeFlowMessage.buttons.length,1);
+  assert.deepEqual(JSON.parse(i.nativeFlowMessage.buttons[0].buttonParamsJson),{display_text:button.label,id:button.id});
+  assert.ok(!i.carouselMessage&&!msg.extendedTextMessage);
+  assert.throws(()=>buildWorkerRepeat("Texto",button,{}));
+});
+test("repeat unsupported transport returns false",async()=>{
+  assert.equal(await sendWorkerRepeat({sock:{}},{kind:"explorador",title:"Explorador"},"Texto",{id:"x",label:"x"}),false);
 });
