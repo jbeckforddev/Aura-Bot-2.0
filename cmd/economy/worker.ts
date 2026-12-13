@@ -128,24 +128,40 @@ export default {
         if(sent) return ctx.reply(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim.","Pases restantes al canjear: "+state.tickets]));
         return;
       }
-      const lines:string[]=[];
-      if(note) lines.push(note);
-      if(payout.coins||payout.xp||payout.tickets) lines.push("Cobrado: +"+formatMoney(payout.coins,ctx)+" · +"+payout.xp+" EXP · +"+payout.tickets+" pases");
-      lines.push("Bolsillo: "+formatMoney(balance,ctx),"Pases gacha: "+state.tickets+"/"+MAX_TICKETS);
+      // Visual sections only: keep the economic transaction and payout rules unchanged.
+      const section=(title:string,lines:string[])=>["╭〔 "+title+" 〕⬣",...lines.map(line=>"┃ "+line),"╰━━━━━━━━━━━━⬣"].join("\n");
+      const blocks:string[]=["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ 𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒\n╰━━━━━━━━━━━━⬣"];
+      const activity:string[]=[];
+      if(note) activity.push(note);
+      if(payout.coins||payout.xp||payout.tickets) activity.push("Cobrado: +"+formatMoney(payout.coins,ctx), "Experiencia: +"+payout.xp+" EXP", "Pases: +"+payout.tickets);
+      if(activity.length) blocks.push(section("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍",activity));
+      blocks.push(section("💰 𝐑𝐄𝐒𝐔𝐌𝐄𝐍",["Bolsillo: "+formatMoney(balance,ctx),"Pases gacha: "+state.tickets+"/"+MAX_TICKETS]));
+      const available:string[]=[];
       for(const [k,def] of Object.entries(WORKERS)){
         if(!isKind(k)) continue;
         const w=state.roster[k];
-        if(!w){lines.push(def.label+": sin contratar");continue;}
+        if(!w){available.push(def.label+": sin contratar");continue;}
         const reward=workerReward(k,w);
-        lines.push("",def.label+" · Nv. "+w.level+"/"+MAX_LEVEL,
-          "⚡ Velocidad: "+w.velocidad+"/5 · 💰 Producción: "+w.produccion+"/5",
-          "🛡️ Seguridad: "+w.seguridad+"/5",
-          "💵 Por ciclo: "+formatMoney(reward.coins,ctx)+" · "+reward.xp+" EXP",
-          "⏱ Ciclo actual: "+remaining(interval(k,w)),
-          "⏳ Próximo pago: "+remaining(w.next-now),
-          w.level<MAX_LEVEL?"⬆ Próximo nivel: "+formatMoney(levelCost(k,w),ctx):"⬆ Nivel máximo");
+        blocks.push([
+          "╭〔 "+def.label.toUpperCase()+" 〕⬣",
+          "┃ Nivel: *"+w.level+"/"+MAX_LEVEL+"*",
+          "┃",
+          "┃ ⚡ Velocidad: "+w.velocidad+"/5",
+          "┃ 💰 Producción: "+w.produccion+"/5",
+          "┃ 🛡️ Seguridad: "+w.seguridad+"/5",
+          "┃",
+          "┃ 💵 Ganancia: "+formatMoney(reward.coins,ctx),
+          "┃ ✦ Experiencia: "+reward.xp+" EXP",
+          "┃ ⏱ Ciclo: "+remaining(interval(k,w)),
+          "┃ ⏳ Próximo pago: *"+remaining(w.next-now)+"*",
+          "┃",
+          "┃ "+(w.level<MAX_LEVEL?"⬆ Próximo nivel: "+formatMoney(levelCost(k,w),ctx):"⬆ Nivel máximo"),
+          "╰━━━━━━━━━━━━⬣"
+        ].join("\n"));
       }
-      return ctx.reply(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",lines));
+      if(available.length) blocks.push(section("𝐒𝐈𝐍 𝐂𝐎𝐍𝐓𝐑𝐀𝐓𝐀𝐑",available));
+      blocks.push("╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣");
+      return ctx.reply(blocks.join("\n\n"));
     }catch(error){
       console.error("[worker] No fue posible completar la operación:",error);
       return ctx.reply(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐅𝐀𝐋𝐋𝐈𝐃𝐀",["No fue posible completar la operación."]));
