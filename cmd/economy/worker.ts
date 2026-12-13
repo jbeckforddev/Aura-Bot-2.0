@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomUUID, createHash } from "node:crypto";
 import { jidNormalizedUser } from "baileys";
 import { hasGachaDraw, saveGachaDraw } from "../../database/gachaDB.ts";
 import type { CommandContext } from "../../types/index.d.ts";
@@ -56,7 +56,9 @@ function commitDraw(ctx:CommandContext,token:string,messageId:string,characterId
     return true;
   });
 }
-function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string){
+type CardGuard={operation:string;rank:number};
+const cardOwner=(sender:string)=>createHash("sha256").update(sender).digest("hex").slice(0,20);
+function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string,guard?:CardGuard){
   return withEconomyTransaction(ctx.sender,()=>{
     const now=Date.now();
     const user=economyUser(ctx);
@@ -70,7 +72,10 @@ function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string){
     let balance=user.bolsillo+payout.coins;
     let note=refunded?"Pase recuperado de una operación interrumpida.":"";
     let token:string|undefined;
-    if(action==="comprar"){
+    const target=isKind(kind)?state.roster[kind]:undefined;
+    const stale=guard&&(guard.operation==="contratar"?Boolean(target):guard.operation==="nivel"?(!target||target.level!==guard.rank):isUpgrade(guard.operation)?(!target||target[guard.operation]!==guard.rank):true);
+    if(stale){note="Esta tarjeta ya no está actualizada. Abre Worker info nuevamente.";}
+    else if(action==="comprar"){
       if(!isKind(kind)) note="Trabajador desconocido.";
       else if(state.roster[kind]){
         const w=state.roster[kind]!;
@@ -119,8 +124,24 @@ export default {
   groupOnly:true,
   async run(ctx:CommandContext){
     const prefix=ctx.usedPrefix||ctx.prefix||".";
-    const [action="",kind="",upgrade=""]=ctx.args.map(x=>x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""));
-    const textOnly=(action==="info"||action==="mejorar")&&kind==="texto"&&ctx.args.length===2;
+    const args=ctx.args.map(x=>x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""));
+    let [action="",kind="",upgrade=""]=args;
+    let guard:CardGuard|undefined;
+    let argCount=args.length;
+    if(action==="accion"){
+      const operation=upgrade,rank=Number(args[3]);
+      const validRank=Number.isInteger(rank)&&(operation==="contratar"?rank===0:operation==="nivel"?rank>=1&&rank<MAX_LEVEL:rank>=0&&rank<5);
+      if(!ctx.isGroup||args.length!==5||!isKind(kind)||!validRank||!(["contratar","nivel"].includes(operation)||isUpgrade(operation))||args[4]!==cardOwner(ctx.sender)){
+        const text=frame("𝐖𝐎𝐑𝐊𝐄𝐑",["Esta acción no es válida para tu usuario. Abre "+prefix+"worker info."]);
+        if(await sendWorkerPreview(ctx,{kind:isKind(kind)?kind:"menu",title:isKind(kind)?WORKERS[kind].label:"TRABAJADORES"},text))return;
+        return ctx.reply(text);
+      }
+      guard={operation,rank};
+      action=isUpgrade(operation)?"mejorar":"comprar";
+      upgrade=isUpgrade(operation)?operation:"";
+      argCount=action==="mejorar"?3:2;
+    }
+    const textOnly=(action==="info"||action==="mejorar")&&kind==="texto"&&argCount===2;
     const selected=action==="canjear"?"explorador":(["info","comprar","mejorar"].includes(action)&&isKind(kind)?kind:"menu");
     const previewCard={kind:selected,title:selected==="menu"?"TRABAJADORES":WORKERS[selected].label} as const;
     // One response: use LinkPreview for the relevant worker (or general cover), with text fallback.
@@ -130,7 +151,7 @@ export default {
     };
     if(!ctx.isGroup)return respond(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",["Disponible en grupos."]));
     if(action==="avisos"){
-      if(ctx.args.length!==2||!["on","off"].includes(kind))return respond(frame("𝐀𝐕𝐈𝐒𝐎𝐒",["Uso: "+prefix+"worker avisos on/off"]));
+      if(argCount!==2||!["on","off"].includes(kind))return respond(frame("𝐀𝐕𝐈𝐒𝐎𝐒",["Uso: "+prefix+"worker avisos on/off"]));
       try{
         withEconomyTransaction(ctx.sender,()=>syncNotices(ctx,readWorkers(economyUser(ctx).workerEconomy),Date.now(),kind==="on"));
         return respond(frame("𝐀𝐕𝐈𝐒𝐎𝐒",[kind==="on"?"Activados en este grupo.":"Desactivados."]));
@@ -156,15 +177,15 @@ export default {
         return respond(frame("𝐆𝐀𝐂𝐇𝐀 𝐁𝐋𝐎𝐐𝐔𝐄𝐀𝐃𝐎",["El sorteo o claim está restringido en este grupo. Tu pase no se consumió."]));
       }
     }
-    const overview=action==="info"||(action==="mejorar"&&ctx.args.length<=2);
+    const overview=action==="info"||(action==="mejorar"&&argCount<=2);
 
-    if((action==="comprar"&&(ctx.args.length!==2||!isKind(kind)))||
-       (action==="mejorar"&&(ctx.args.length>3||(ctx.args.length>=2&&!isKind(kind)&&!textOnly)||(ctx.args.length===3&&!isUpgrade(upgrade))))||
-       (action==="info"&&(ctx.args.length>2||(ctx.args.length===2&&!isKind(kind)&&!textOnly)))||
-       (["cobrar","canjear"].includes(action)&&ctx.args.length!==1))
+    if((action==="comprar"&&(argCount!==2||!isKind(kind)))||
+       (action==="mejorar"&&(argCount>3||(argCount>=2&&!isKind(kind)&&!textOnly)||(argCount===3&&!isUpgrade(upgrade))))||
+       (action==="info"&&(argCount>2||(argCount===2&&!isKind(kind)&&!textOnly)))||
+       (["cobrar","canjear"].includes(action)&&argCount!==1))
       return respond(frame("𝐔𝐒𝐎 𝐈𝐍𝐕Á𝐋𝐈𝐃𝐎",["Consulta "+prefix+"worker para conocer la sintaxis."]));
     try{
-      const result=mutate(ctx,overview?"info":action,kind,upgrade);
+      const result=mutate(ctx,overview?"info":action,kind,upgrade,guard);
       if(result.duplicate) return respond(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐑𝐄𝐆𝐈𝐒𝐓𝐑𝐀𝐃𝐀",["El mensaje ya fue procesado o no tiene identificador válido."]));
       const {state,payout,balance,note,token,now}=result;
       if(token){
@@ -242,26 +263,45 @@ export default {
       // Native carousel is the sole response; its body carries the compact overview.
       // Non-carousel replies use the matching preview; explicit texto remains media-free.
       if(textOnly)return ctx.reply(summary);
-      const slides=cards.map(card=>{
+      const owner=cardOwner(ctx.sender);
+      const slides:WorkerCard[]=cards.map(card=>{
         const k=card.kind,w=state.roster[k],def=WORKERS[k];
         const lines:string[]=[roles[k]];
+        const buttons:{id:string;label:string}[]=[];
+        const add=(operation:string,rank:number,label:string)=>buttons.push({id:prefix+"worker accion "+k+" "+operation+" "+rank+" "+owner,label});
         if(!w){
           const initial=newWorker(k,now);
-          lines.push("🔒 Sin contratar","💳 "+formatMoney(def.cost,ctx),rewardText(k,initial,ctx)+" / ciclo","⏱ "+remaining(interval(k,initial)));
+          lines.push("🔒 Sin contratar","💳 Precio: "+formatMoney(def.cost,ctx),rewardText(k,initial,ctx)+" / ciclo","⏱ Ciclo: "+remaining(interval(k,initial)));
+          add("contratar",0,"Contratar");
         }else{
-          lines.push("✅ Nv. "+w.level+"/"+MAX_LEVEL,
+          lines.push("✅ Nivel: "+w.level+"/"+MAX_LEVEL,
             rewardText(k,w,ctx)+" / ciclo",
-            "⚡"+w.velocidad+"/5 · 💰"+w.produccion+"/5 · 🛡️"+w.seguridad+"/5",
-            upgrading?"⬆ "+(w.level<MAX_LEVEL?formatMoney(levelCost(k,w),ctx):"Nivel máximo"):"⏳ Próxima: "+nextReward(k,state,now));
+            "⏱ Ciclo: "+remaining(interval(k,w)),
+            "⏳ Próxima recompensa: "+nextReward(k,state,now),
+            "");
+          const labels=["⚡ Velocidad","💰 Producción","🛡️ Seguridad"];
+          for(const [i,u] of UPGRADES.entries()){
+            const name=def.upgrades[i];
+            lines.push(labels[i]+" · "+name+": "+w[u]+"/5");
+            if(w[u]<5){
+              lines.push("  Próx.: "+formatMoney(upgradeCost(k,w,u),ctx));
+              add(u,w[u],["⚡ ","💰 ","🛡️ "][i]+name);
+            }else lines.push("  Máximo");
+          }
+          if(w.level<MAX_LEVEL){
+            lines.push("⬆ Subir nivel: "+formatMoney(levelCost(k,w),ctx));
+            add("nivel",w.level,"⬆ Subir nivel");
+          }else lines.push("⬆ Nivel máximo");
+          if(!buttons.length){
+            // Keep one harmless action on a completed card for clients that require a button.
+            buttons.push({id:prefix+"worker info "+k,label:"Al máximo"});
+          }
         }
-        return {...card,body:lines.join("\n"),buttonId:prefix+"worker info "+k,buttonLabel:"Ver ficha",buttons:[
-          {id:prefix+"worker info "+k,label:"Ver ficha"},
-          {id:prefix+"worker mejorar "+k,label:"Mejoras"}
-        ]};
+        return {...card,body:lines.join("\n"),buttonId:buttons[0].id,buttonLabel:buttons[0].label,buttons};
       });
       const intro=frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
         ...activity,"💰 "+formatMoney(balance,ctx),"🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,
-        "Desliza · Ver ficha o Mejoras."
+        "Desliza · Contrata o mejora."
       ]);
       if(await sendWorkerCarousel(ctx,intro,slides))return;
       return respond(summary);

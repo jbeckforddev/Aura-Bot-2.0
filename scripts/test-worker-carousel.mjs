@@ -19,8 +19,12 @@ test("unsupported transport returns false for plain text fallback",async()=>{
   assert.equal(await sendWorkerPreview({sock:{}},{kind:"menu",title:"Trabajadores"},"Texto"),false);
 });
 
-test("native carousel has a real imageMessage for every card and read-only buttons",()=>{
-  const entries=["minero","hacker","recolector","explorador"].map(kind=>({kind,title:kind,body:"Aura Reed "+kind,buttonId:".worker info "+kind,buttonLabel:"Ver ficha",buttons:[{id:".worker info "+kind,label:"Ver ficha"},{id:".worker mejorar "+kind,label:"Mejoras"}]}));
+test("native carousel preserves variable action buttons and real images",()=>{
+  const entries=["minero","hacker","recolector","explorador"].map((kind,i)=>{
+    const choices=[["velocidad","⚡ Velocidad"],["produccion","💰 Producción"],["seguridad","🛡️ Seguridad"],["nivel","⬆ Subir nivel"]];
+    const buttons=i===0?[{id:".worker accion "+kind+" contratar 0 owner",label:"Contratar"}]:choices.slice(0,i+1).map(([op,label])=>({id:".worker accion "+kind+" "+op+" 1 owner",label}));
+    return {kind,title:kind,body:"Aura Reed "+kind,buttonId:buttons[0].id,buttonLabel:buttons[0].label,buttons};
+  });
   const media=entries.map((e,i)=>({directPath:"/test/"+i,mediaKey:new Uint8Array(32).fill(i+1),fileSha256:new Uint8Array(32),fileEncSha256:new Uint8Array(32),mimetype:"image/jpeg",width:960,height:320}));
   const wire=proto.Message.encode(buildWorkerCarousel("Trabajadores",entries,media)).finish();
   const decoded=proto.Message.decode(wire);
@@ -33,7 +37,7 @@ test("native carousel has a real imageMessage for every card and read-only butto
     assert.equal(cards[i].body.text,decorateWorkerCard(entries[i].body));
     assert.ok(cards[i].body.text.startsWith("╭〔 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ "));
     assert.equal(cards[i].footer.text,"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣");
-    assert.equal(cards[i].nativeFlowMessage.buttons.length,2);
+    assert.equal(cards[i].nativeFlowMessage.buttons.length,entries[i].buttons.length);
     assert.deepEqual(cards[i].nativeFlowMessage.buttons.map(b=>JSON.parse(b.buttonParamsJson)),entries[i].buttons.map(b=>({display_text:b.label,id:b.id})));
   }
   assert.throws(()=>buildWorkerCarousel("Trabajadores",entries,[]));
