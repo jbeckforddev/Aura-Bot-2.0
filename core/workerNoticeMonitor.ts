@@ -41,6 +41,7 @@ export async function runWorkerNoticeTick(){
       try{
         const current=store.identity(row);
         if(!current||current.owner!==row.owner||current.banned){store.claim(row,Date.now());continue;}
+        if(!row.enabled&&!current.state.roster.recolector&&!current.state.finds?.length){store.claim(row,Date.now());continue;}
         const ids=identities(current.identities);
         invalidateGroupDbCache(row.group);invalidateBotDbCache(row.bot);
         const group=db.getGroup(row.group),bot=db.getBot(row.bot);
