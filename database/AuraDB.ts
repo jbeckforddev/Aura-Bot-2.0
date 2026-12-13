@@ -1351,15 +1351,17 @@ export function recordWorkerOperation(operation:string,actor:string,action:strin
 let workerNoticeStore:ReturnType<typeof createWorkerNoticeStore>|undefined;
 export function getWorkerNoticeStore(){
   return workerNoticeStore??=createWorkerNoticeStore(db_instance,identity=>{
-    const row=getUserRow(identity);if(!row?.jid)return undefined;
+    const row=getUserRow(identity);const owner=row?.jid??row?.lid;if(!row||!owner)return undefined;
     const data=safeJson<Record<string,unknown>>(row.data);
     const economy=data.economy&&typeof data.economy==="object"?data.economy as Record<string,unknown>:{};
-    return {owner:row.jid,state:readWorkers(economy.workerEconomy??data.workerEconomy),identities:[row.jid,row.lid,identity].filter((v):v is string=>Boolean(v)),banned:Boolean(row.is_banned)};
+    return {owner,state:readWorkers(economy.workerEconomy??data.workerEconomy),identities:[row.jid,row.lid,identity].filter((v):v is string=>Boolean(v)),banned:Boolean(row.is_banned)};
   });
 }
 export function syncWorkerNotices(identity:string,route:WorkerNoticeRoute,state:WorkerState,now:number,enabled?:boolean){
-  const owner=getUserRow(identity)?.jid;
-  if(owner)getWorkerNoticeStore().sync(owner,route,state,now,enabled);
+  let row=getUserRow(identity);
+  if(!row&&enabled!==undefined){db.setUser(identity,{});row=getUserRow(identity);}
+  const owner=row?.jid??row?.lid;
+  if(owner)getWorkerNoticeStore().sync(owner,route,state,now,enabled,[row?.jid,row?.lid].filter((v):v is string=>Boolean(v)));
 }
 export function withEconomyTransaction<T>(jid: string, action: () => T): T {
   const keys = new Set<string>([jid, normalizeJid(jid)]);

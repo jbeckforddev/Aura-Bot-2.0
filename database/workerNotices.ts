@@ -10,6 +10,7 @@ export function createWorkerNoticeStore(db:Database,lookup:(identity:string)=>{o
     enabled INTEGER NOT NULL DEFAULT 1,due INTEGER,marks TEXT NOT NULL DEFAULT '{}',revision TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS WorkerNoticesDue ON WorkerNotices(bot,due) WHERE enabled=1 AND due IS NOT NULL;`);
   const get=db.prepare("SELECT * FROM WorkerNotices WHERE owner=?");
+  const remove=db.prepare("DELETE FROM WorkerNotices WHERE owner=?");
   const put=db.prepare(`INSERT INTO WorkerNotices(owner,recipient,"group",bot,prefix,enabled,due,marks,revision)
     VALUES (@owner,@recipient,@group,@bot,@prefix,@enabled,@due,@marks,@revision)
     ON CONFLICT(owner) DO UPDATE SET recipient=excluded.recipient,"group"=excluded."group",bot=excluded.bot,prefix=excluded.prefix,
@@ -18,9 +19,10 @@ export function createWorkerNoticeStore(db:Database,lookup:(identity:string)=>{o
   const defer=db.prepare("UPDATE WorkerNotices SET due=?,revision=? WHERE owner=? AND revision=?");
   function marks(row:WorkerNoticeRow|undefined):NoticeMarks{try{return JSON.parse(row?.marks??"{}")??{};}catch{return {};}}
   return {
-    sync(owner:string,route:WorkerNoticeRoute,state:WorkerState,now:number,enabled?:boolean){
+    sync(owner:string,route:WorkerNoticeRoute,state:WorkerState,now:number,enabled?:boolean,aliases:string[]=[]){
       if(!route.group.endsWith("@g.us")||!route.bot||!route.recipient)return;
-      const old=get.get(owner) as WorkerNoticeRow|undefined;
+      const old=(get.get(owner)??aliases.filter(id=>id!==owner).map(id=>get.get(id)).find(Boolean)) as WorkerNoticeRow|undefined;
+      for(const alias of aliases)if(alias!==owner)remove.run(alias);
       const active=enabled===undefined?(old?.enabled??1):Number(enabled);
       const plan=planWorkerNotices(state,now,marks(old));
       put.run({owner,...route,enabled:active,due:active?(plan.notices.length?now:plan.due):null,marks:JSON.stringify(marks(old)),revision:randomUUID()});

@@ -7,7 +7,7 @@ import { WORKERS } from "./workerEconomy.ts";
 import type { ExtendedWASocket } from "../types/index.d.ts";
 
 const jid=(value:unknown)=>jidNormalizedUser(String(value||""));
-function identities(values:unknown[]){return new Set(values.filter(Boolean).map(jid));}
+function identities(values:unknown[]){return new Set(values.filter(Boolean).map(jid).filter(Boolean));}
 function matches(p:unknown,ids:Set<string>){
   const v=p as Record<string,unknown>;
   return [v.id,v.lid,v.phoneNumber,v.jid].some(x=>Boolean(x)&&ids.has(jid(x)));
@@ -42,11 +42,11 @@ export async function runWorkerNoticeTick(){
         const ids=identities(current.identities);
         invalidateGroupDbCache(row.group);invalidateBotDbCache(row.bot);
         const group=db.getGroup(row.group),bot=db.getBot(row.bot);
-        if(bot.status!=="active"||blocked(group,sock,row,ids)){store.defer(row,Date.now());continue;}
+        if(bot.status!=="active"||Number(bot.modSelf??0)===1||blocked(group,sock,row,ids)){store.defer(row,Date.now());continue;}
         const meta=await sock.groupMetadata(row.group);
         const participant=meta?.participants?.find(p=>matches(p,ids));
         const botUser=sock.user as unknown as Record<string,unknown>;
-        const botIds=identities([sock.user?.id,botUser.lid,sock.subBotId]);
+        const botIds=identities([sock.user?.id,botUser.lid,sock.subBotId,bot.bot_id,bot.lid?String(bot.lid).replace(/@lid$/,"")+"@lid":null]);
         const botParticipant=meta?.participants?.find(p=>matches(p,botIds));
         if(!participant?.id||!botParticipant||(meta.announce&&!botParticipant.admin)){store.defer(row,Date.now());continue;}
         invalidateGroupDbCache(row.group);
@@ -60,6 +60,7 @@ export async function runWorkerNoticeTick(){
   }finally{running=false;}
 }
 export function startWorkerNoticeMonitor(){
+  try{getWorkerNoticeStore();}catch(error){console.warn("[worker-avisos] Inicialización:",error);}
   const timer=setInterval(()=>void runWorkerNoticeTick().catch(error=>console.warn("[worker-avisos]",error)),60000);
   timer.unref?.();return ()=>clearInterval(timer);
 }
