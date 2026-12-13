@@ -171,11 +171,11 @@ export default {
           }
           lines.push(prefix+"worker mejorar "+k+" <mejora>");
         }else{
-          lines.push("Nivel: *"+w.level+"/"+MAX_LEVEL+"*","⚡ "+w.velocidad+"/5 · 💰 "+w.produccion+"/5 · 🛡️ "+w.seguridad+"/5",rewardText(k,w,ctx),"⏳ "+remaining(w.next-now)+" · Ciclo "+remaining(interval(k,w)));
+          lines.push("⭐ Nivel: *"+w.level+"/"+MAX_LEVEL+"*","","⚡ Velocidad: "+w.velocidad+"/5","💰 Producción: "+w.produccion+"/5","🛡️ Seguridad: "+w.seguridad+"/5","",rewardText(k,w,ctx),"⏳ Pago: "+remaining(w.next-now),"Ciclo: "+remaining(interval(k,w)));
         }
         return {kind:k,title:def.label,body:lines.join("\n"),buttonId:prefix+"worker "+(upgrading?"info":"mejorar")+" "+k,buttonLabel:upgrading?"Ver estado":"Ver mejoras"};
       });
-      const summary=[upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",...activity,"💰 "+formatMoney(balance,ctx)+" · 🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS].join("\n");
+      const summary=frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[...activity,"💰 "+formatMoney(balance,ctx),"🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,"Desliza para ver cada trabajador."]);
       if(cards.length===1){
         const text=frame(cards[0].title,[...activity,...cards[0].body.split("\n")]);
         if(await sendWorkerPreview(ctx,cards[0],text))return;
