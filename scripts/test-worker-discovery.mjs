@@ -65,3 +65,9 @@ test("empty catalog keeps discovery pending, invalid duplicate rolls back whole 
   assert.equal(a.sql.prepare("SELECT COUNT(*) n FROM GachaImageOwnership").get().n,0);
   assert.equal(a.grant(find.id,group,user,1,pick).cards.length,1);
 });
+
+test("collector uses rarity of the individual card variant",()=>{
+  const variants=[{...catalog[0],images:[{...catalog[0].images[0],rarity:"Legendario"},catalog[0].images[1]]}];
+  assert.equal(choose(variants,[],find,()=>0).imageId,2);
+  assert.equal(choose(variants,[],{...find,level:10,produccion:5},()=>.99).imageId,1);
+});
