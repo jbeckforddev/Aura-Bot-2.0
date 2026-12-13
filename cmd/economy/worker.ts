@@ -3,7 +3,7 @@ import { hasGachaDraw, saveGachaDraw } from "../../database/gachaDB.ts";
 import type { CommandContext } from "../../types/index.d.ts";
 import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/economyRuntime.ts";
 import { withEconomyTransaction, recordWorkerOperation } from "../../database/AuraDB.ts";
-import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
+import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, SPEED_STEP, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
 
 const frame=(title:string,lines:string[])=>["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ "+title,"╰━━━━━━━━━━━━⬣",...lines.map(x=>"┃ "+x),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
@@ -103,6 +103,8 @@ export default {
         ...Object.entries(WORKERS).map(([k,w])=>w.label+" ("+k+"): "+formatMoney(w.cost,ctx)),
         "Comprar otra vez: sube el nivel general (1–10).",
         "Mejoras independientes: velocidad · produccion · seguridad (0–5)",
+        "Velocidad: -"+SPEED_STEP+"% del ciclo base por mejora (máximo -"+(SPEED_STEP*5)+"%).",
+        ...Object.values(WORKERS).map(w=>w.label+" · Ciclo base: "+remaining(w.minutes*60000)),
         "Explorador: pases para sorteos gacha; reclama con claim."
       ]));
     }
@@ -139,6 +141,7 @@ export default {
           "⚡ Velocidad: "+w.velocidad+"/5 · 💰 Producción: "+w.produccion+"/5",
           "🛡️ Seguridad: "+w.seguridad+"/5",
           "💵 Por ciclo: "+formatMoney(reward.coins,ctx)+" · "+reward.xp+" EXP",
+          "⏱ Ciclo actual: "+remaining(interval(k,w)),
           "⏳ Próximo pago: "+remaining(w.next-now),
           w.level<MAX_LEVEL?"⬆ Próximo nivel: "+formatMoney(levelCost(k,w),ctx):"⬆ Nivel máximo");
       }

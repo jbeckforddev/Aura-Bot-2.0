@@ -12,3 +12,6 @@ En una copia de la rama de integración con dependencias instaladas: `node scrip
 
 ## Nivel general independiente
 Comprar un trabajador existente sube su nivel general hasta 10. Precio del siguiente nivel: coste de contratación × nivel actual; +20% de monedas y EXP base por cada nivel sobre 1. Las mejoras conservan niveles 0–5, precio, velocidad y seguridad independientes. Los perfiles anteriores conservan el nivel que se mostraba, mejoras y fecha de próximo pago; los ciclos pendientes de perfiles antiguos se calculan con la fórmula nueva al primer acceso. Los pases del explorador no se multiplican. Las compras siguen protegidas por recibo idempotente y transacción SQLite.
+
+## Ciclos largos (v2)
+Minero 12 h; hacker 14 h; recolector 6 h; explorador 20 h. Velocidad resta 6% del ciclo base por nivel, máximo 30%. Nivel general y otras mejoras no alteran el tiempo. Al primer cobro/consulta de cada perfil anterior se liquidan los ciclos antiguos ya vencidos (límite existente de 8), se conserva la fracción de progreso del ciclo pendiente y se persiste cycleVersion=2 en la misma transacción. No se modifican precios, recompensas por ciclo, pases ni otras reglas económicas.
