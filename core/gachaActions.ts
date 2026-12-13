@@ -126,6 +126,7 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
         if(image===-1&&!selected.length) throw new Error("No hay propiedad antigua para este personaje.");
         const votes=voteCount(ctx.from,c.id);
         const free=variants.filter(v=>!v.owner).length;
+        const cardValue=formatMoney(c.value+votes*100,ctx);
         // A character lookup shows every registered variant; #ID narrows ownership only.
         const display=selected;
         const mentions=[...new Set(display.flatMap(v=>v.owner?[v.owner.user_id]:[]))];
@@ -135,13 +136,14 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
           "┃ Rareza: "+c.rarity,
           "┃ Variantes: "+variants.length,
           "┃ Tipo: "+c.type,
-          "┃ Valor: "+formatMoney(c.value+votes*100,ctx),
+          "┃ Valor: "+cardValue,
           "┃ Votos: "+votes,
           "┃ Libres: "+free+"/"+variants.length,
           "┃ Estado: "+(free===0?"Ocupado":free===variants.length?"Disponible":"Parcialmente ocupado"),
           "╰━━━━━━━━━━━━⬣",
-          "╭〔 𝐏𝐑𝐎𝐏𝐈𝐄𝐃𝐀𝐃 〕⬣",
-          ...display.map(v=>"┃ #"+v.id+" · "+(v.owner?"Ocupada por "+tag(v.owner.user_id)+(v.owner.legacy?" (propiedad antigua)":""):"Libre")),
+          "╭〔 𝐕𝐀𝐑𝐈𝐀𝐍𝐓𝐄𝐒 〕⬣",
+          // Rarity and value are currently character-level properties in the catalog.
+          ...display.map(v=>"┃ #"+v.id+" · "+c.rarity+" · "+cardValue+" · "+(v.owner?"Ocupada por "+tag(v.owner.user_id)+(v.owner.legacy?" (propiedad antigua)":""):"Libre")),
           ...(action==="wimage"&&image===null&&chosen?["┃ Imagen de muestra: #"+chosen.id,"┃ Ver otra: "+suffix(ctx,"vw")+" "+c.name+" #ID"]:[]),
           ...(c.name==="Sakura Miku"?["┃ Art by KEI © Crypton Future Media, INC. www.piapro.net"]:[]),
           "╰━━━━━━━━━━━━⬣",
@@ -149,6 +151,12 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
         if(action==="wimage") {
           if(!chosen) throw new Error("Este personaje no tiene imágenes válidas.");
           if(!gachaImageAllowed(c.id)) return reply(ctx,text+"\nImagen oficial: https://piapro.net/intl/en_character.html",mentions);
+          // Keep long ownership lists out of image captions so no card details are truncated.
+          if(text.length>900) {
+            try { await ctx.reply({image:{url:chosen.url},caption:c.name+" · #"+chosen.id+" · "+c.rarity+" · "+cardValue}); }
+            catch { return reply(ctx,text+"\nImagen no disponible temporalmente.",mentions); }
+            return reply(ctx,text,mentions);
+          }
           try { return await ctx.reply({image:{url:chosen.url},caption:text,mentions}); }
           catch { return reply(ctx,text+"\nImagen no disponible temporalmente.",mentions); }
         }
