@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { CommandContext } from "../types/index.d.ts";
 
-export type WorkerCard={title:string;body:string;buttonId:string;buttonLabel:string;kind:"minero"|"hacker"|"recolector"|"explorador"};
+export type WorkerCard={title:string;body:string;buttonId:string;buttonLabel:string;buttons?:readonly {id:string;label:string}[];kind:"minero"|"hacker"|"recolector"|"explorador"};
 // Fixed local assets; individual previews use the same thumbnail-link media as menu.
 const bannerPaths={
   minero:"./assets/img/workers/minero.jpg",hacker:"./assets/img/workers/hacker.jpg",recolector:"./assets/img/workers/recolector.jpg",explorador:"./assets/img/workers/explorador.jpg",menu:"./assets/img/workers/cover.jpg"
@@ -62,7 +62,7 @@ export function buildWorkerCarousel(body:string,entries:readonly WorkerCard[],me
     header:I.Header.create({title:item.title,hasMediaAttachment:true,imageMessage:media[i]}),
     body:I.Body.create({text:item.body}),
     footer:I.Footer.create({text:"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"}),
-    nativeFlowMessage:I.NativeFlowMessage.create({buttons:[{name:"quick_reply",buttonParamsJson:JSON.stringify({display_text:"Ver",id:item.buttonId})}],messageParamsJson:"{}",messageVersion:2})
+    nativeFlowMessage:I.NativeFlowMessage.create({buttons:(item.buttons??[{id:item.buttonId,label:item.buttonLabel}]).map(button=>({name:"quick_reply",buttonParamsJson:JSON.stringify({display_text:button.label,id:button.id})})),messageParamsJson:"{}",messageVersion:2})
   }));
   const interactive=I.create({
     body:I.Body.create({text:body}),header:I.Header.create({hasMediaAttachment:false}),
