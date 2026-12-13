@@ -1,3 +1,4 @@
+import { cpuReport } from "../../core/cpuProbe.ts";
 import { reconnectStats } from "../../core/reconnectPolicy.ts";
 import { getDownloadQueueStatus } from "../../core/downloadUtils.ts";
 import { mediaCacheStats } from "../../core/mediaCache.ts";
@@ -38,21 +39,14 @@ export default {
 
     await react("🩺").catch(() => undefined);
 
+    const profiles = await cpuReport();
     const history = getRuntimeHistory();
-    if (ctx.args?.[0]?.toLowerCase() === "historial") {
-      if (!history.length)
-        return reply("Aún no ha terminado el primer minuto de diagnóstico.");
-      return reply(
-        [
-          "🩺 *Últimas ventanas · fin en UTC*",
-          "Picos muestreados de RSS y ArrayBuffers en MiB. Transferencias medidas a disco.",
-          ...history.map(
-            ({ endedAt, media: m, lag, cpuPercent }) =>
-              `• ${clock(endedAt)} · CPU ${cpuPercent.toFixed(0)}% · p95/máx ${lag.p95Ms}/${lag.maxMs} ms\n  RAM ${toMB(m.peakRss)} · buffers ${toMB(m.peakBuffers)} · ${m.peakActive} desc. simultáneas máx.\n  Disco ${toMB(m.bytes)} MiB · mayor ${largest(m)} · mayor respuesta ${biggestReply(m)}`,
-          ),
-        ].join("\n"),
-      );
-    }
+    const historyLines = history.length
+      ? history.map(
+          ({ endedAt, media: m, lag, cpuPercent, traffic, seconds }) =>
+            `• ${clock(endedAt)} · CPU ${cpuPercent.toFixed(0)}% · p95/p99/máx ${lag.p95Ms}/${lag.p99Ms}/${lag.maxMs} ms · ${(traffic.received / seconds).toFixed(1)} msg/s · ${traffic.duplicates} duplicados\n  RAM ${toMB(m.peakRss)} · buffers ${toMB(m.peakBuffers)} · ${m.peakActive} desc. simultáneas máx.\n  Disco ${toMB(m.bytes)} MiB · mayor ${largest(m)} · mayor respuesta ${biggestReply(m)}`,
+        )
+      : ["Aún no ha terminado el primer minuto de diagnóstico."];
     const sockets = getActiveBotSockets();
     if (globalThis.mainSocket) sockets.push(globalThis.mainSocket);
     const wa = whatsappStats(sockets);
@@ -210,7 +204,13 @@ export default {
       `┃ 📊 *CPU (100% por núcleo):* \`${cpuPercent.toFixed(1)}%\``,
       `╰─────────────────────`,
       ``,
-      `*Última ventana de ${seconds.toFixed(1)} s. Fin ${clock(endedAt)} UTC. Memoria y cachés actuales. Picos cada 2 s. Usa vitals historial.*`,
+      `*Ventana de ${seconds.toFixed(1)} s. Fin ${clock(endedAt)} UTC. Memoria y cachés actuales. Picos cada 2 s.*`,
+      "",
+      "🔬 *Últimas capturas de CPU · hilo principal*",
+      profiles,
+      "",
+      "📊 *Historial · fin en UTC · picos de RAM y buffers en MiB*",
+      ...historyLines,
     ].join("\n");
 
     await react("✅").catch(() => undefined);
