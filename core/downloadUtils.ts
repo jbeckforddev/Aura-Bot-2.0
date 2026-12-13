@@ -1,3 +1,4 @@
+import { beginTransfer } from "./diagnostics.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { link, copyFile, mkdir, rename, rm, stat } from "node:fs/promises";
@@ -223,6 +224,7 @@ async function streamBodyToFile(
   maxBytes: number,
 ): Promise<number> {
   return new Promise<number>((resolve, reject) => {
+    const transfer = beginTransfer();
     let totalBytes = 0;
     let settled = false;
 
@@ -231,12 +233,14 @@ async function streamBodyToFile(
     const fail = (err: Error) => {
       if (settled) return;
       settled = true;
+      transfer.end(false);
       body.destroy();
       writer.destroy();
       reject(err);
     };
 
     body.on("data", (chunk: Buffer) => {
+      transfer.add(chunk.length);
       totalBytes += chunk.length;
       if (totalBytes > maxBytes) {
         fail(
@@ -270,6 +274,7 @@ async function streamBodyToFile(
     writer.on("finish", () => {
       if (settled) return;
       settled = true;
+      transfer.end(totalBytes > 0);
       if (totalBytes <= 0) {
         reject(new Error("La descarga no devolvió contenido."));
         return;

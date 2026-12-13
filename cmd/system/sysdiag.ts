@@ -1,12 +1,27 @@
+import { downloads } from "../../core/downloadSlots.ts";
 import type { CommandContext } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
-import { getCacheStats, getRuntimeStats } from "../../core/diagnostics.ts";
+import { getActiveBotSockets } from "../../connection/activeBotRegistry.ts";
+import { whatsappStats } from "../../core/whatsappStats.ts";
+import {
+  getRuntimeHistory,
+  activeDownloadStats,
+  getCacheStats,
+  getRuntimeStats,
+} from "../../core/diagnostics.ts";
 import * as auraDb from "../../database/AuraDB.ts";
 
 const toMB = (bytes: number): string => (bytes / 1024 / 1024).toFixed(2);
 const toKB = (bytes: number): string => (bytes / 1024).toFixed(1);
 const fmt = (value: number): string =>
   Number.isFinite(value) ? value.toLocaleString("en-US") : "0";
+
+const clock = (time: number) => new Date(time).toISOString().slice(11, 19);
+const largest = (m: ReturnType<typeof getRuntimeStats>["media"]) =>
+  m.largestName ? `${m.largestName} ${toMB(m.largest)} MiB` : "—";
+
+const biggestReply = (m: ReturnType<typeof getRuntimeStats>["media"]) =>
+  m.replyName ? `${m.replyName} ${toMB(m.largestReply)} MiB` : "—";
 
 export default {
   name: ["vitals", "sysdiag", "kernelcheck"],
@@ -20,7 +35,28 @@ export default {
 
     await react("🩺").catch(() => undefined);
 
+    const history = getRuntimeHistory();
+    if (ctx.args?.[0]?.toLowerCase() === "historial") {
+      if (!history.length)
+        return reply("Aún no ha terminado el primer minuto de diagnóstico.");
+      return reply(
+        [
+          "🩺 *Últimas ventanas · fin en UTC*",
+          "Picos muestreados de RSS y ArrayBuffers en MiB. Transferencias medidas a disco.",
+          ...history.map(
+            ({ endedAt, media: m, lag, cpuPercent }) =>
+              `• ${clock(endedAt)} · CPU ${cpuPercent.toFixed(0)}% · p95/máx ${lag.p95Ms}/${lag.maxMs} ms\n  RAM ${toMB(m.peakRss)} · buffers ${toMB(m.peakBuffers)} · ${m.peakActive} desc. simultáneas máx.\n  Disco ${toMB(m.bytes)} MiB · mayor ${largest(m)} · mayor respuesta ${biggestReply(m)}`,
+          ),
+        ].join("\n"),
+      );
+    }
+    const sockets = getActiveBotSockets();
+    if (globalThis.mainSocket) sockets.push(globalThis.mainSocket);
+    const wa = whatsappStats(sockets);
+    const jobs = activeDownloadStats();
     const {
+      media,
+      endedAt,
       lag: loopLag,
       gc,
       cpuPercent,
@@ -59,8 +95,10 @@ export default {
         : "N/A";
 
     let lagStatus = loopLag.samples < 50 ? "Muestra corta" : "🟢 Óptimo";
+    if (loopLag.maxMs > 500) lagStatus = "🟠 Pico de bloqueo";
     if (loopLag.p95Ms > 40) lagStatus = "🟡 Ligera congestión";
-    if (loopLag.p95Ms > 60) lagStatus = "🔴 Bloqueo crítico";
+    if (loopLag.p95Ms > 60 || loopLag.maxMs > 1000)
+      lagStatus = "🔴 Bloqueo crítico";
 
     const cacheLines =
       caches.length > 0
@@ -114,6 +152,13 @@ export default {
       `╭─〔 🗃️ *CACHÉS EN MEMORIA (entradas)* 〕`,
       ...cacheLines,
       `╰─────────────────────`,
+      `╭─〔 📲 *BAILEYS · entradas / sockets medidos* 〕`,
+      ...(wa.length
+        ? wa.map(
+            (row) => `┃ ${row.label}: ${fmt(row.entries)} / ${row.sockets}`,
+          )
+        : ["┃ Sin métricas accesibles"]),
+      `╰─────────────────────`,
       ``,
       `╭─〔 💾 *BASE DE DATOS* 〕`,
       ...dbLines,
@@ -130,6 +175,21 @@ export default {
       `╭─〔 🐢 *COMANDOS MÁS LENTOS* 〕`,
       ...commandLines,
       `╰─────────────────────`,
+      `╭─〔 📥 *DESCARGAS Y PICOS* 〕`,
+      `┃ Pico RSS / buffers / externos (MiB): ${toMB(media.peakRss)} / ${toMB(media.peakBuffers)} / ${toMB(media.peakExternal)}`,
+      `┃ A disco: ${toMB(media.bytes)} MiB · ${media.files} completas · ${media.failures} fallidas`,
+      `┃ Mayor acumulado a disco: ${largest(media)}`,
+      `┃ Respuestas multimedia medidas: ${toMB(media.replyBytes)} MiB · mayor ${biggestReply(media)}`,
+      ...(hasHandler && downloads.enabled
+        ? [
+            `┃ Comandos: ${media.started} iniciados · ${media.finished} terminados · ${media.rejected} sin cupo · pico ${media.peakActive}`,
+            ...jobs
+              .slice(0, 5)
+              .map((job) => `┃ En curso: ${job.name} · ${job.seconds} s`),
+            `┃ Descargas ahora: ${downloads.active}/${downloads.limit} · en espera: ${downloads.waiting}`,
+          ]
+        : []),
+      `╰─────────────────────`,
       ``,
       `╭─〔 ⚙️ *PROCESO Y NÚCLEO* 〕`,
       `┃ 🆔 *PID:* \`${pid}\``,
@@ -139,7 +199,7 @@ export default {
       `┃ 📊 *CPU (100% por núcleo):* \`${cpuPercent.toFixed(1)}%\``,
       `╰─────────────────────`,
       ``,
-      `*Última ventana de ${seconds.toFixed(1)} s. Muestreo del event loop cada 20 ms. Memoria y cachés actuales.*`,
+      `*Última ventana de ${seconds.toFixed(1)} s. Fin ${clock(endedAt)} UTC. Memoria y cachés actuales. Picos cada 2 s. Usa vitals historial.*`,
     ].join("\n");
 
     await react("✅").catch(() => undefined);

@@ -1,4 +1,7 @@
 import { workerButtonCommand } from "./core/workerButtonCommand.ts";
+import { downloads } from "./core/downloadSlots.ts";
+import { cleanJid, findParticipant } from "./core/participantIndex.ts";
+import { getReplyPlugins } from "./core/cmdLoader.ts";
 import chalk from "chalk";
 import { LRUCache } from "lru-cache";
 import {
@@ -8,8 +11,8 @@ import {
   normalizeMessageContent,
   proto,
 } from "baileys";
-import { recordCommandTiming, trackCache, traffic } from "./core/diagnostics.ts";
 import { cmdLog } from "./core/logger.ts";
+import { monitorDownload, recordMediaReply, rejectedDownload, recordCommandTiming, trackCache, traffic } from "./core/diagnostics.ts";
 import { canGrantGlobalCoins } from "./core/globalCoinOwnerPolicy.ts";
 import { hasVideoMute, isVideoMessage } from "./core/muteVideo.mjs";
 import {
@@ -309,21 +312,6 @@ function stripDeviceSuffixFromJid(jid?: string | null): string | null {
   return cleanLocalPart;
 }
 
-function cleanJid(jid = "") {
-  if (!jid) return "";
-
-  const raw = String(jid).trim();
-  const atIndex = raw.lastIndexOf("@");
-
-  if (atIndex === -1) {
-    return raw.split(":")[0];
-  }
-
-  const userPart = raw.slice(0, atIndex).split(":")[0];
-  const domainPart = raw.slice(atIndex + 1);
-  return `${userPart}@${domainPart}`;
-}
-
 function createNativeFlowNode() {
   return {
     tag: "biz",
@@ -482,6 +470,7 @@ const lidToPnCache = new LRUCache<string, string>({
 const groupMetaInFlight = new Map<string, Promise<GroupMetadata | null>>();
 
 function registerDiagnosticCaches(): void {
+  downloads.enabled = true;
   trackCache("handler.GROUP_METADATA_CACHE", GROUP_METADATA_CACHE);
   trackCache("handler.processedGroupMessages", processedGroupMessages);
   trackCache("handler.CONTACT_METADATA_CACHE", CONTACT_METADATA_CACHE);
@@ -622,7 +611,8 @@ async function handleMessageInternal(
     const from = key?.remoteJid;
     if (!key || !from) return;
     const msg = rawMsg as WAMessage;
-    if (await handleGroupStatus(sock, msg, runtimeDb)) return;
+    if ((msg.message?.groupStatusMentionMessage || msg.message?.groupStatusMessageV2) &&
+        await handleGroupStatus(sock, msg, runtimeDb)) return;
     if (from === "status@broadcast") return;
 
     const isGroup = from.endsWith("@g.us");
@@ -635,11 +625,11 @@ async function handleMessageInternal(
       isGroup && !msg.key?.fromMe && msg.key?.id
         ? `${from}:${msg.key.id}`
         : null;
+    if (groupMessageKey && processedGroupMessages.has(groupMessageKey)) {
+      traffic.duplicates++;
+      return;
+    }
     if (groupMessageKey && !groupData?.primaryBot) {
-      if (processedGroupMessages.has(groupMessageKey)) {
-        traffic.duplicates++;
-        return;
-      }
       processedGroupMessages.set(groupMessageKey, true);
     }
     const participantRaw = isGroup
@@ -816,10 +806,7 @@ async function handleMessageInternal(
     }
 
     if (groupMessageKey && groupData?.primaryBot) {
-      if (processedGroupMessages.has(groupMessageKey)) {
-        traffic.duplicates++;
-        return;
-      }
+      if (processedGroupMessages.has(groupMessageKey)) return;
       processedGroupMessages.set(groupMessageKey, true);
     }
 
@@ -1013,29 +1000,8 @@ async function handleMessageInternal(
 
       const senderJidClean = cleanJid(sender);
 
-      const matchesParticipant = (
-        p: GroupParticipant,
-        targetJid: string,
-        targetLid: string,
-      ) => {
-        const pId = cleanJid(p.id);
-        const pLid = cleanJid(p.lid || "");
-        return (
-          pId === targetJid ||
-          (targetLid && pId === targetLid) ||
-          (targetLid && pLid === targetLid) ||
-          pLid === targetJid
-        );
-      };
-
-      const botParticipant = groupMeta.participants.find(
-        (p: GroupParticipant) =>
-          matchesParticipant(p, botJidClean, botLidClean),
-      );
-      const senderParticipant = groupMeta.participants.find(
-        (p: GroupParticipant) =>
-          matchesParticipant(p, senderJidClean, senderLid),
-      );
+      const botParticipant = findParticipant(groupMeta.participants, botJidClean, botLidClean);
+      const senderParticipant = findParticipant(groupMeta.participants, senderJidClean, senderLid);
 
       isAdmin =
         senderParticipant?.admin === "admin" ||
@@ -1238,7 +1204,6 @@ async function handleMessageInternal(
     const pluginMap = resolvePlugins();
 
     if (!isCmd) {
-      const seenReplyPlugins = new Set<CommandPlugin>();
       const replyContext = {
         sock,
         msg,
@@ -1259,15 +1224,8 @@ async function handleMessageInternal(
           sock.sendMessage(from, { react: { text: emoji, key: msg.key } }),
       };
 
-      for (const candidate of pluginMap.values()) {
-        if (
-          !candidate ||
-          typeof candidate.handleReply !== "function" ||
-          seenReplyPlugins.has(candidate)
-        ) {
-          continue;
-        }
-        seenReplyPlugins.add(candidate);
+      for (const candidate of getReplyPlugins(pluginMap)) {
+        if (!candidate.handleReply) continue;
         const handled = await candidate.handleReply(replyContext);
         if (handled) return;
       }
@@ -1359,15 +1317,19 @@ async function handleMessageInternal(
           ];
         }
         try {
-          return await sock.sendMessage(from, sendable, {
+          const sent = await sock.sendMessage(from, sendable, {
             quoted: msg as unknown as WAMessage,
           });
+          recordMediaReply(sent?.message);
+          return sent;
         } catch (e1: unknown) {
           logger.warn?.(
             `[${botLabel}] reply con quoted falló (${e1 instanceof Error ? e1.message : String(e1)}), reintentando sin quoted...`,
           );
           try {
-            return await sock.sendMessage(from, sendable);
+            const sent = await sock.sendMessage(from, sendable);
+            recordMediaReply(sent?.message);
+            return sent;
           } catch (e2: unknown) {
             logger.error?.(
               `[${botLabel}] reply sin quoted también falló: ${e2 instanceof Error ? e2.message : String(e2)} | from: ${from}`,
@@ -1690,6 +1652,11 @@ async function handleMessageInternal(
       commandCooldowns.set(cooldownKey, now);
     }
 
+    const releaseDownload = isDownloadCmd ? await downloads.acquire() : null;
+    if (isDownloadCmd && !releaseDownload) {
+      rejectedDownload();
+      return ctx.reply({ text: "Hay varias descargas en curso. Intenta de nuevo en unos segundos." });
+    }
     const statsSender = key.fromMe ? botJid : sender;
     if (statsSender) {
       try {
@@ -1710,7 +1677,8 @@ async function handleMessageInternal(
 
     const start = Date.now();
     try {
-      await plugin.run(ctx);
+      if (isDownloadCmd) await monitorDownload(cmdName, () => plugin.run(ctx));
+      else await plugin.run(ctx);
       const downloadState = ctx as Record<string, unknown>;
       if (
         isDownloadCmd &&
@@ -1759,6 +1727,7 @@ async function handleMessageInternal(
         await ctx.reply({ text: ERROR_CMD({ cmdName, errorDetails }) });
       }
     } finally {
+      releaseDownload?.();
       if (
         isGroup &&
         (GROUP_PREFIX_COMMANDS.has(cmdName) ||
@@ -1788,9 +1757,11 @@ export async function handleMessage(
   runtimeOptions: HandlerOptions = {},
 ) {
   traffic.received++;
-  cacheViewOnce(sock, rawMsg as WAMessage).catch(() => {});
-
   if (isStaleMessage(sock, rawMsg)) return;
+  const content = rawMsg.message;
+  if (content && !content.conversation && !content.extendedTextMessage) {
+    cacheViewOnce(sock, rawMsg as WAMessage).catch(() => {});
+  }
 
   const from = rawMsg.key?.remoteJid;
   let language = "es";

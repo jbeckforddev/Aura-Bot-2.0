@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { monitorEventLoopDelay, PerformanceObserver } from "node:perf_hooks";
 
 /**
@@ -181,14 +182,126 @@ export const traffic = {
   rankingWrites: 0,
   rankingMs: 0,
 };
+// El contexto solo transporta el nombre del comando, nunca el mensaje ni el socket.
+const downloadName = new AsyncLocalStorage<string>();
+const running = new Set<{ name: string; start: number }>();
+function newWindow() {
+  const mem = process.memoryUsage();
+  return {
+    peakRss: mem.rss,
+    peakBuffers: mem.arrayBuffers,
+    peakExternal: mem.external,
+    replyBytes: 0,
+    largestReply: 0,
+    replyName: "",
+    started: 0,
+    finished: 0,
+    rejected: 0,
+    peakActive: running.size,
+    bytes: 0,
+    largest: 0,
+    largestName: "",
+    files: 0,
+    failures: 0,
+  };
+}
+let media = newWindow();
+
+function sampleMemory() {
+  const mem = process.memoryUsage();
+  media.peakRss = Math.max(media.peakRss, mem.rss);
+  media.peakBuffers = Math.max(media.peakBuffers, mem.arrayBuffers);
+  media.peakExternal = Math.max(media.peakExternal, mem.external);
+}
+setInterval(sampleMemory, 2000).unref();
+
+// Tamaño informado por WhatsApp al terminar una respuesta multimedia.
+// Se cuenta aparte de los bytes escritos a disco para evitar sumarlos dos veces.
+export function recordMediaReply(message: unknown) {
+  const name = downloadName.getStore();
+  if (!name || !message) return;
+  const content = message as Record<
+    string,
+    { fileLength?: unknown } | undefined
+  >;
+  const file =
+    content.audioMessage ??
+    content.videoMessage ??
+    content.documentMessage ??
+    content.imageMessage;
+  const size = Number(file?.fileLength);
+  if (!Number.isSafeInteger(size) || size <= 0) return;
+  media.replyBytes += size;
+  if (size > media.largestReply) {
+    media.largestReply = size;
+    media.replyName = name;
+  }
+}
+
+export function rejectedDownload() {
+  media.rejected++;
+}
+
+export async function monitorDownload<T>(
+  name: string,
+  task: () => Promise<T> | T,
+) {
+  const job = { name, start: performance.now() };
+  running.add(job);
+  media.started++;
+  media.peakActive = Math.max(media.peakActive, running.size);
+  try {
+    return await downloadName.run(name, task);
+  } finally {
+    running.delete(job);
+    media.finished++;
+    sampleMemory();
+  }
+}
+
+export function activeDownloadStats() {
+  const now = performance.now();
+  return [...running]
+    .map((job) => ({
+      name: job.name,
+      seconds: Math.floor((now - job.start) / 1000),
+    }))
+    .sort((a, b) => b.seconds - a.seconds);
+}
+
+// Contar bytes de red por ventana y el tamaño acumulado del archivo más grande
+// que avanzó en ella, aunque la descarga haya empezado en otro minuto.
+export function beginTransfer() {
+  const name = downloadName.getStore() ?? "archivo";
+  let size = 0;
+  return {
+    add(bytes: number) {
+      size += bytes;
+      media.bytes += bytes;
+      if (size > media.largest) {
+        media.largest = size;
+        media.largestName = name;
+      }
+    },
+    end(ok: boolean) {
+      if (ok) media.files++;
+      else media.failures++;
+      sampleMemory();
+    },
+  };
+}
+
 let since = performance.now();
 let cpu = process.cpuUsage();
 
 function snapshot() {
+  sampleMemory();
   const seconds = Math.max(0.001, (performance.now() - since) / 1000);
   const delta = process.cpuUsage(cpu);
   return {
     seconds,
+    endedAt: Date.now(),
+    media: { ...media },
     cpuPercent: (delta.user + delta.system) / (seconds * 10_000),
     traffic: { ...traffic },
     gc: getGcStats(),
@@ -197,10 +310,15 @@ function snapshot() {
   };
 }
 
-let previous: ReturnType<typeof snapshot> | undefined;
+const history: ReturnType<typeof snapshot>[] = [];
+export function getRuntimeHistory() {
+  return history.slice();
+}
 // Las consultas simultáneas observan la misma ventana sin alterar las métricas.
 setInterval(() => {
-  previous = snapshot();
+  history.unshift(snapshot());
+  if (history.length > 10) history.pop();
+  media = newWindow();
   since = performance.now();
   cpu = process.cpuUsage();
   resetEventLoopStats();
@@ -215,5 +333,5 @@ setInterval(() => {
 }, 60_000).unref();
 
 export function getRuntimeStats() {
-  return previous ?? snapshot();
+  return history[0] ?? snapshot();
 }

@@ -170,7 +170,8 @@ function runMemoryMaintenance() {
     flushPendingContacts();
   } catch {}
   try {
-    AuraDB.checkpointDb();
+    // No esperar a otros lectores durante el mantenimiento en vivo.
+    AuraDB.checkpointDb("PASSIVE");
   } catch {}
   if (
     typeof (globalThis as any).gc === "function" &&

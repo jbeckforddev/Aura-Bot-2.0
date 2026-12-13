@@ -909,7 +909,9 @@ const userStmtCache = new Map<
   DataBase.Statement<unknown[], unknown>
 >();
 
-function getUserRows(input: string, lid?: string | null): UserDbRow[] {
+function getUserRows(input: string, lid: string | null | undefined, rolesOnly: true): Pick<UserDbRow, "role">[];
+function getUserRows(input: string, lid?: string | null): UserDbRow[];
+function getUserRows(input: string, lid?: string | null, rolesOnly = false) {
   const rawInput = String(input || "").trim();
   const key = normalizeJid(rawInput);
   const isLid = rawInput.endsWith("@lid");
@@ -926,12 +928,23 @@ function getUserRows(input: string, lid?: string | null): UserDbRow[] {
     values.push(identity, identity);
   };
   if (rawInput) addIdentity(rawInput);
-  if (lid) addIdentity(lid);
+  if (lid && (!rolesOnly || !candidates.includes(lid))) addIdentity(lid);
   for (const candidate of candidates.slice(1)) addIdentity(candidate);
 
   if (conditions.length === 0) return [];
 
   const queryKey = conditions.join(" OR ");
+  // Las comprobaciones de permisos necesitan todos los roles, sin ordenar
+  // ni deserializar el resto de columnas del perfil.
+  if (rolesOnly) {
+    const cacheKey = "roles:" + queryKey;
+    let roles = userStmtCache.get(cacheKey);
+    if (!roles) {
+      roles = db_instance.prepare("SELECT role FROM users WHERE " + queryKey);
+      userStmtCache.set(cacheKey, roles);
+    }
+    return roles.all(...values) as Pick<UserDbRow, "role">[];
+  }
   let stmt = userStmtCache.get(queryKey);
   if (!stmt) {
     const orderBy = conditions
@@ -1426,6 +1439,78 @@ export function withEconomyTransaction<T>(jid: string, action: () => T): T {
   } finally {
     clear();
   }
+}
+
+// Consultas de solo lectura: nunca crear cuentas para participantes desconocidos.
+type RankIdentity = {
+  jid: string | null;
+  lid: string | null;
+  username: string | null;
+  coins: number | null;
+  bank: number | null;
+  data: string | null;
+};
+const byIdentity = db_instance.prepare<[string, string], RankIdentity>(
+  "SELECT jid,lid,username,coins,bank,data FROM users WHERE jid=? OR lid=? ORDER BY rowid LIMIT 1",
+);
+const byPhone = db_instance.prepare<[string], RankIdentity>(
+  "SELECT jid,lid,username,coins,bank,data FROM users WHERE phone_number=? ORDER BY rowid LIMIT 1",
+);
+
+export function findRankingUser(id: string, number: string) {
+  const exact = byIdentity.get(id, id);
+  const row =
+    exact ??
+    (number
+      ? (byPhone.get(number) ??
+        byIdentity.get(number + "@s.whatsapp.net", number + "@lid") ??
+        byIdentity.get(number, number))
+      : undefined);
+  if (!row) return undefined;
+  return { ...row, data: safeJson(row.data) ?? {} };
+}
+
+const auraFilter = `jid IS NOT NULL AND jid != '' AND jid NOT LIKE '%@lid'
+  AND substr(jid,1,instr(replace(jid,':','@') || '@','@')-1) NOT IN (?,?)`;
+const auraCount = db_instance.prepare<[string, string], { total: number }>(
+  "SELECT count(*) AS total FROM users WHERE " + auraFilter,
+);
+const auraPage = db_instance.prepare<
+  [string, string, number, number],
+  {
+    username: string | null;
+    data: string | null;
+    aura: number;
+  }
+>(`SELECT username,data,aura_points AS aura FROM users WHERE rowid IN (
+  SELECT rowid FROM users WHERE ${auraFilter}
+  ORDER BY aura_points DESC, rowid LIMIT ? OFFSET ?
+) ORDER BY aura_points DESC, rowid`);
+
+export function getAuraPage(
+  botNumber: string,
+  botId: string,
+  page: number,
+  size: number,
+) {
+  const total = auraCount.get(botNumber, botId)?.total ?? 0;
+  const offset = (page - 1) * size;
+  const rows =
+    offset >= total
+      ? []
+      : auraPage.all(botNumber, botId, size, offset).map((row) => {
+          const data = safeJson<{
+            username?: string;
+            pushName?: string;
+            aura?: number;
+          } | null>(row.data);
+          return {
+            username:
+              row.username || data?.username || data?.pushName || "Usuario",
+            aura: Number(row.aura ?? data?.aura ?? 0),
+          };
+        });
+  return { total, rows };
 }
 
 export const db: IDatabase = {
@@ -1978,7 +2063,7 @@ export const db: IDatabase = {
   },
 
   hasRoles(jid: string, roles: string[], lid?: string) {
-    const users = getUserRows(jid, lid);
+    const users = getUserRows(jid, lid, true);
     return Object.fromEntries(
       roles.map((role) => [
         role,
@@ -1990,7 +2075,7 @@ export const db: IDatabase = {
   },
 
   hasRole(jid: string, role: string, lid?: string) {
-    const users = getUserRows(jid, lid);
+    const users = getUserRows(jid, lid, true);
     return users.length === 0
       ? hasRoleLevel("user", role)
       : users.some((user) => hasRoleLevel(user.role, role));

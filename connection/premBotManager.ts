@@ -1,3 +1,4 @@
+import { socketCache } from "../core/socketCache.ts";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
@@ -111,7 +112,7 @@ function withSessionPrefix(sessionName: string, prefix: "prem" | "sub"): string 
 }
 
 function createBoundedCacheStore(max: number, ttl: number) {
-  const cache = new LRUCache<string, {}>({ max, ttl });
+  const cache = socketCache<{}>(max, ttl);
   return {
     get size(): number {
       return cache.size;
@@ -333,7 +334,7 @@ async function connectPremBotNow(
       msgRetryCounterCache: retryCache,
       userDevicesCache: deviceCache,
       getMessage: async (key) =>
-        key?.id ? recentMessages.get(key.id) : undefined,
+        key?.id && key.remoteJid ? recentMessages.get(`${sessionName}:${key.remoteJid}:${key.id}`) : undefined,
       printQRInTerminal: false,
       browser: Browsers.ubuntu("Chrome"),
       logger: PREM_BOT_LOGGER,
@@ -450,10 +451,7 @@ async function connectPremBotNow(
   let connected = registered;
   let closed = false;
   let pairingCodeRequested = false;
-  const knownGroupJids = new LRUCache<string, true>({
-    max: 500,
-    ttl: 60 * 60 * 1000,
-  });
+  const knownGroupJids = socketCache<true>(500, 60 * 60 * 1000);
   trackPremCache("prem.knownGroupJids", knownGroupJids);
 
   const pairingTimer = !registered
@@ -680,8 +678,8 @@ async function connectPremBotNow(
     if (validMessages.length === 0) return;
 
     for (const message of validMessages) {
-      if (message.key?.id && message.message) {
-        recentMessages.set(message.key.id, message.message);
+      if (message.key?.id && message.key.remoteJid && message.message) {
+        recentMessages.set(`${sessionName}:${message.key.remoteJid}:${message.key.id}`, message.message);
       }
     }
     await Promise.allSettled(

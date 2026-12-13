@@ -1,3 +1,4 @@
+import { socketCache } from "../core/socketCache.ts";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
@@ -67,8 +68,8 @@ const managedReconnects = new Map<string, Promise<void>>();
 const subBotLogger = operationLogger.child({ component: "sub-bot" });
 
 const recentMessagesCache = new LRUCache<string, proto.IMessage>({
-  max: 15_000,
-  ttl: 20 * 60 * 1000,
+  max: 4_000,
+  ttl: 10 * 60 * 1000,
 });
 trackCache("subs.recentMessagesCache", recentMessagesCache);
 
@@ -176,7 +177,7 @@ export function runWithReconnectSlot<T>(task: () => Promise<T>): Promise<T> {
 }
 
 function createBoundedCacheStore(max: number, ttl: number) {
-  const cache = new LRUCache<string, any>({ max, ttl });
+  const cache = socketCache<any>(max, ttl);
   return {
     get size(): number {
       return cache.size;
@@ -438,8 +439,8 @@ async function connectSubBot(
       msgRetryCounterCache,
       userDevicesCache,
       getMessage: async (key) => {
-        if (!key?.id) return undefined;
-        return recentMessagesCache.get(key.id);
+        if (!key?.id || !key.remoteJid) return undefined;
+        return recentMessagesCache.get(`${sessionName}:${key.remoteJid}:${key.id}`);
       },
       printQRInTerminal: false,
       browser: Browsers.ubuntu("Chrome"),
@@ -564,14 +565,8 @@ async function connectSubBot(
   let pairingCodeRequested = false;
   let connectionClosed = false;
   let pairingTimer: NodeJS.Timeout | undefined;
-  const knownGroupJids = new LRUCache<string, true>({
-    max: 2_000,
-    ttl: 60 * 60 * 1000,
-  });
-  const seenSocketMessages = new LRUCache<string, true>({
-    max: 4_000,
-    ttl: 2 * 60 * 1000,
-  });
+  const knownGroupJids = socketCache<true>(2_000, 60 * 60 * 1000);
+  const seenSocketMessages = socketCache<true>(4_000, 2 * 60 * 1000);
 
   trackSubbotCache("subs.knownGroupJids", knownGroupJids);
   trackSubbotCache("subs.seenSocketMessages", seenSocketMessages);
@@ -863,16 +858,15 @@ async function connectSubBot(
 
     for (const message of messages) {
       if (!message?.message) continue;
+      const msgTsSec = extractTimestampSec(message.messageTimestamp);
+      if (msgTsSec !== null && msgTsSec < minTimestampSec) continue;
       const msgId = message.key?.id;
       if (msgId) {
-        recentMessagesCache.set(msgId, message.message);
         const dedupKey = `${message.key?.remoteJid || ""}:${msgId}`;
         if (seenSocketMessages.has(dedupKey)) continue;
         seenSocketMessages.set(dedupKey, true);
+        recentMessagesCache.set(`${sessionName}:${dedupKey}`, message.message);
       }
-
-      const msgTsSec = extractTimestampSec(message.messageTimestamp);
-      if (msgTsSec !== null && msgTsSec < minTimestampSec) continue;
 
       void (async () => {
         if ((socket as any).isClosed) return;

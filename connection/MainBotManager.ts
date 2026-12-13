@@ -371,8 +371,8 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
     msgRetryCounterCache,
     userDevicesCache,
     getMessage: async (key) => {
-      if (!key?.id) return undefined;
-      return mainMessagesCache.get(key.id);
+      if (!key?.id || !key.remoteJid) return undefined;
+      return mainMessagesCache.get(`${key.remoteJid}:${key.id}`);
     },
     printQRInTerminal: false,
     browser: Browsers.ubuntu("Chrome"),
@@ -786,8 +786,8 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
     if (validMessages.length === 0) return;
 
     validMessages.forEach((msg) => {
-      if (msg.key?.id && msg.message) {
-        mainMessagesCache.set(msg.key.id, msg.message);
+      if (msg.key?.id && msg.key.remoteJid && msg.message) {
+        mainMessagesCache.set(`${msg.key.remoteJid}:${msg.key.id}`, msg.message);
       }
     });
 
