@@ -12,3 +12,6 @@ Minero: AuraCoins; hacker: EXP; recolector: materiales; explorador: pases Gacha.
 
 ## Bonificación de rendimiento
 Las recompensas iniciales no cambian. Bono adicional progresivo de 1x a 3x según nivel general y producción. Máximos por ciclo: minero 113400 AuraCoins/8h, hacker 1701 EXP/8h, recolector 189 materiales/6h24m y explorador 15 pases/12h. Inventario Gacha de 15 pases, con reserva incluida. Migración de ciclos v3 a v4 conserva la fracción pendiente y evita repetir pagos. Los demás tiempos y los costes se mantienen.
+
+## Carrusel ligero (validación)
+Ejecutar en una copia con dependencias instaladas: `node --import=tsx --test scripts/test-worker-carousel.mjs`. La prueba usa imágenes reales, Sharp y el esquema protobuf de Baileys, simula relayMessage sin sesión WhatsApp y comprueba los cuatro JPEG incrustados, ausencia de imageMessage y de subidas, tamaño y decoración. No demuestra renderizado en el cliente. Para aceptación visual en una instancia de prueba de la rama test: ejecutar `.worker info` y `.worker mejorar`, verificar que las cuatro imágenes se muestran sin descarga manual, deslizar y abrir una ficha; confirmar también `.worker info minero` como link preview normal. No promover la variante de miniaturas incrustadas si el cliente no muestra las imágenes. Se conserva la salida corta de texto ante fallos detectados de envío.
