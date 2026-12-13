@@ -25,7 +25,7 @@ jobs:
       - name: Probar autorización exclusiva de owners globales para Addcoins
         run: node --experimental-strip-types --test scripts/test-global-coin-owner.mjs
       - name: Probar recibos y transacciones Worker con SQLite aislado
-        run: node --test scripts/test-worker-sql.mjs
+        run: node --experimental-strip-types --test scripts/test-worker-sql.mjs scripts/test-worker-auto-sql.mjs
       - name: Instalar analizador aislado
         run: npm install --prefix "$RUNNER_TEMP/aura-ts-parser" --no-save --ignore-scripts --no-package-lock --no-audit --no-fund typescript@5.9.3
       - name: Revisar archivos sin iniciar Aura Bot
