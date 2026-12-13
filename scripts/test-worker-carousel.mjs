@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { proto } from "baileys";
-import { buildWorkerPreview,sendWorkerPreview,buildWorkerCarousel,sendWorkerCarousel } from "../core/workerCarousel.ts";
+import { buildWorkerPreview,sendWorkerPreview,buildWorkerCarousel,sendWorkerCarousel,decorateWorkerCard } from "../core/workerCarousel.ts";
 
 test("menu and four individual cards use extended text link preview, not interactive or image messages",()=>{
   for(const kind of ["menu","minero","hacker","recolector","explorador"]){
@@ -30,12 +30,14 @@ test("native carousel has a real imageMessage for every card and read-only butto
     assert.equal(cards[i].header.hasMediaAttachment,true);
     assert.equal(cards[i].header.imageMessage.directPath,media[i].directPath);
     assert.ok(!cards[i].header.jpegThumbnail&&!cards[i].header.videoMessage);
-    assert.equal(cards[i].body.text,entries[i].body);
+    assert.equal(cards[i].body.text,decorateWorkerCard(entries[i].body));
+    assert.ok(cards[i].body.text.startsWith("╭〔 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ "));
+    assert.equal(cards[i].footer.text,"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣");
     assert.equal(cards[i].nativeFlowMessage.buttons.length,2);
     assert.deepEqual(cards[i].nativeFlowMessage.buttons.map(b=>JSON.parse(b.buttonParamsJson)),entries[i].buttons.map(b=>({display_text:b.label,id:b.id})));
   }
   assert.throws(()=>buildWorkerCarousel("Trabajadores",entries,[]));
 });
-test("missing carousel transport falls back to the already-sent summary",async()=>{
+test("missing carousel transport returns false for text fallback",async()=>{
   assert.equal(await sendWorkerCarousel({sock:{}},"Trabajadores",[]),false);
 });
