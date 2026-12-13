@@ -314,4 +314,31 @@ export function findPendingGachaDraw(
   return rows.find(row => imageId === undefined || row.image_id === imageId)?.message_id ?? null;
 }
 
+// A durable, globally unique discovery receipt prevents duplicate grants even after a transfer
+// or a crash between the Gacha and Economy database commits.
+export type WorkerGrantedCard={characterId:string;imageId:number};
+export type WorkerGrantReceipt={group:string;user:string;cards:WorkerGrantedCard[]};
+export function grantWorkerDiscovery(id:string,group:string,user:string,count:number,
+  choose:(owned:ReturnType<typeof getGachaClaimedCards>)=>WorkerGrantedCard|undefined):WorkerGrantReceipt|null {
+  if(!/^[a-f0-9]{32}$/.test(id)||!group.endsWith("@g.us")||!user||!Number.isInteger(count)||count<1||count>5)throw Error("Invalid worker discovery");
+  return db_instance.transaction(()=>{
+    db_instance.exec("CREATE TABLE IF NOT EXISTS GachaWorkerReceipts (id TEXT PRIMARY KEY, group_id TEXT NOT NULL, user_id TEXT NOT NULL, cards TEXT NOT NULL)");
+    const old=db_instance.prepare("SELECT group_id,user_id,cards FROM GachaWorkerReceipts WHERE id=?").get(id) as {group_id:string;user_id:string;cards:string}|undefined;
+    if(old)return {group:old.group_id,user:old.user_id,cards:JSON.parse(old.cards) as WorkerGrantedCard[]};
+    const cards:WorkerGrantedCard[]=[];
+    const owned=getGachaClaimedCards(group);
+    const insert=db_instance.prepare("INSERT INTO GachaImageOwnership (group_id,character_id,image_id,user_id,claimed_at,source_message_id) VALUES (?,?,?,?,?,?)");
+    for(let i=0;i<count;i++){
+      const card=choose(owned);
+      if(!card)break;
+      if(!Number.isSafeInteger(card.imageId)||card.imageId<0||getGachaOwnership(group,card.characterId,card.imageId))throw Error("Unavailable worker card");
+      insert.run(group,card.characterId,card.imageId,user,Date.now(),"worker:"+id+":"+i);
+      owned.push({character_id:card.characterId,image_id:card.imageId});cards.push(card);
+    }
+    if(!cards.length)return null;
+    db_instance.prepare("INSERT INTO GachaWorkerReceipts VALUES (?,?,?,?)").run(id,group,user,JSON.stringify(cards));
+    return {group,user,cards};
+  }).immediate();
+}
+
 // Hecho por Lourtnyx Matterssmith [Lou-Nyx].
