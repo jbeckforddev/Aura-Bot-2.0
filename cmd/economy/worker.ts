@@ -5,6 +5,7 @@ import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/
 import { withEconomyTransaction, recordWorkerOperation } from "../../database/AuraDB.ts";
 import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
+import { sendWorkerCarousel, type WorkerCard } from "../../core/workerCarousel.ts";
 
 const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:CommandContext)=>{
   const r=workerReward(kind,w);
@@ -12,7 +13,7 @@ const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:C
     case "minero":return "💰 "+formatMoney(r.coins,ctx);
     case "hacker":return "✦ "+r.xp+" EXP";
     case "recolector":return "🎒 "+r.materials+" materiales";
-    case "explorador":return "🎟️ "+r.tickets+" pase(s) Gacha";
+    case "explorador":return "🎟️ "+r.tickets+(r.tickets===1?" pase Gacha":" pases Gacha");
   }
 };
 const frame=(title:string,lines:string[])=>["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ "+title,"╰━━━━━━━━━━━━⬣",...lines.map(x=>"┃ "+x),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
@@ -107,52 +108,16 @@ export default {
     const prefix=ctx.usedPrefix||ctx.prefix||".";
     const [action="",kind="",upgrade=""]=ctx.args.map(x=>x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""));
     if(!["info","comprar","mejorar","cobrar","canjear"].includes(action)){
-      const section=(title:string,lines:string[])=>["╭〔 "+title+" 〕⬣",...lines.map(line=>line?"┃ "+line:"┃"),"╰━━━━━━━━━━━━⬣"].join("\n");
-      const blocks=[
-        "╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ 𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒\n╰━━━━━━━━━━━━⬣",
-        section("📖 𝐂𝐎𝐌𝐀𝐍𝐃𝐎𝐒",[
-          "*"+prefix+"worker info*","_Consulta tus trabajadores._","",
-          "*"+prefix+"worker comprar <tipo>*","_Contrata o sube de nivel._","",
-          "*"+prefix+"worker mejorar <tipo> <mejora>*","_Mejora sus atributos._","",
-          "*"+prefix+"worker cobrar*","_Recoge tus recompensas._","",
-          "*"+prefix+"worker canjear*","_Usa un pase Gacha._"
-        ]),
-        ...Object.keys(WORKERS).filter(isKind).map(k=>{
-          const def=WORKERS[k];
-          const initial=newWorker(k,Date.now());
-          const max={...initial,level:MAX_LEVEL,velocidad:5,produccion:5,seguridad:5};
-          return section(def.label.toUpperCase(),[
-            "💳 Precio: "+formatMoney(def.cost,ctx),"",
-            "*Inicial*",
-            rewardText(k,initial,ctx),
-            "⏳ Cada "+remaining(interval(k,initial)),"",
-            "*Al máximo*",
-            rewardText(k,max,ctx),
-            "⏳ Cada "+remaining(interval(k,max))
-          ]);
-        }),
-        section("📈 𝐌𝐄𝐉𝐎𝐑𝐀𝐒",[
-          "⭐ Nivel general: 1–"+MAX_LEVEL,
-          "_Compra nuevamente el trabajador para subir de nivel._","",
-          "⚡ Velocidad: 0–5",
-          "_Reduce el tiempo entre pagos._",
-          "1/5: -14% · 2/5: -28%",
-          "3/5: -42% · 4/5: -51%",
-          "5/5: -60% (minero: -66.67%)","",
-          "💰 Producción: 0–5",
-          "_Aumenta la recompensa._","",
-          "🛡️ Seguridad: 0–5",
-          "_Recupera la merma inicial._","",
-          "Bono de nivel y producción: hasta x3."
-        ]),
-        section("🎴 𝐆𝐀𝐂𝐇𝐀",[
-          "Pases acumulables: "+MAX_TICKETS,
-          "Canjea con "+prefix+"worker canjear",
-          "Reclama con "+prefix+"claim si está disponible."
-        ]),
-        "╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"
-      ];
-      return ctx.reply(blocks.join("\n\n"));
+      return ctx.reply(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
+        "*"+prefix+"worker info* · Ver trabajadores",
+        "*"+prefix+"worker comprar <tipo>* · Contratar/subir nivel",
+        "*"+prefix+"worker mejorar [tipo] [mejora]* · Ver/aplicar mejoras",
+        "*"+prefix+"worker cobrar* · Recoger ganancias",
+        "*"+prefix+"worker canjear* · Usar pase Gacha",
+        "",
+        "Tipos: minero, hacker, recolector, explorador.",
+        "Mejoras: velocidad, produccion, seguridad."
+      ]));
     }
     if(action==="canjear") {
       const group=ctx.db.getGroup(ctx.from);
@@ -160,9 +125,14 @@ export default {
         return ctx.reply(frame("𝐆𝐀𝐂𝐇𝐀 𝐁𝐋𝐎𝐐𝐔𝐄𝐀𝐃𝐎",["El sorteo o claim está restringido en este grupo. Tu pase no se consumió."]));
       }
     }
-    if((action==="comprar" && (ctx.args.length!==2||!isKind(kind))) || (action==="mejorar" && (ctx.args.length!==3||!isKind(kind)||!isUpgrade(upgrade))) || (["info","cobrar","canjear"].includes(action)&&ctx.args.length!==1)) return ctx.reply(frame("𝐔𝐒𝐎 𝐈𝐍𝐕Á𝐋𝐈𝐃𝐎",["Consulta "+prefix+"worker para conocer la sintaxis."]));
+    const overview=action==="info"||(action==="mejorar"&&ctx.args.length<=2);
+    if((action==="comprar"&&(ctx.args.length!==2||!isKind(kind)))||
+       (action==="mejorar"&&(ctx.args.length>3||(ctx.args.length>=2&&!isKind(kind))||(ctx.args.length===3&&!isUpgrade(upgrade))))||
+       (action==="info"&&(ctx.args.length>2||(ctx.args.length===2&&!isKind(kind))))||
+       (["cobrar","canjear"].includes(action)&&ctx.args.length!==1))
+      return ctx.reply(frame("𝐔𝐒𝐎 𝐈𝐍𝐕Á𝐋𝐈𝐃𝐎",["Consulta "+prefix+"worker para conocer la sintaxis."]));
     try{
-      const result=mutate(ctx,action,kind,upgrade);
+      const result=mutate(ctx,overview?"info":action,kind,upgrade);
       if(result.duplicate) return ctx.reply(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐑𝐄𝐆𝐈𝐒𝐓𝐑𝐀𝐃𝐀",["El mensaje ya fue procesado o no tiene identificador válido."]));
       const {state,payout,balance,note,token,now}=result;
       if(token){
@@ -174,41 +144,45 @@ export default {
         if(sent) return ctx.reply(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim.","Pases restantes al canjear: "+state.tickets]));
         return;
       }
-      // Visual sections only: keep the economic transaction and payout rules unchanged.
-      const section=(title:string,lines:string[])=>["╭〔 "+title+" 〕⬣",...lines.map(line=>"┃ "+line),"╰━━━━━━━━━━━━⬣"].join("\n");
-      const blocks:string[]=["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ 𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒\n╰━━━━━━━━━━━━⬣"];
       const activity:string[]=[];
       if(note) activity.push(note);
-      if(payout.coins) activity.push("Minero: +"+formatMoney(payout.coins,ctx));
-      if(payout.xp) activity.push("Hacker: +"+payout.xp+" EXP");
-      if(payout.materials) activity.push("Recolector: +"+payout.materials+" materiales");
-      if(payout.tickets) activity.push("Explorador: +"+payout.tickets+" pase(s) Gacha");
-      if(activity.length) blocks.push(section("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍",activity));
-      blocks.push(section("💰 𝐑𝐄𝐒𝐔𝐌𝐄𝐍",["Bolsillo: "+formatMoney(balance,ctx),"Materiales: "+state.materials,"Pases gacha: "+state.tickets+"/"+MAX_TICKETS]));
-      const available:string[]=[];
-      for(const [k,def] of Object.entries(WORKERS)){
-        if(!isKind(k)) continue;
-        const w=state.roster[k];
-        if(!w){available.push(def.label+": sin contratar");continue;}
-        blocks.push([
-          "╭〔 "+def.label.toUpperCase()+" 〕⬣",
-          "┃ Nivel: *"+w.level+"/"+MAX_LEVEL+"*",
-          "┃",
-          "┃ ⚡ Velocidad: "+w.velocidad+"/5 (-"+speedReduction(k,w)+"%)",
-          "┃ 💰 Producción: "+w.produccion+"/5",
-          "┃ 🛡️ Seguridad: "+w.seguridad+"/5",
-          "┃",
-          "┃ Recompensa: "+rewardText(k,w,ctx),
-          "┃ ⏱ Ciclo: "+remaining(interval(k,w)),
-          "┃ ⏳ Próximo pago: *"+remaining(w.next-now)+"*",
-          "┃",
-          "┃ "+(w.level<MAX_LEVEL?"⬆ Próximo nivel: "+formatMoney(levelCost(k,w),ctx):"⬆ Nivel máximo"),
-          "╰━━━━━━━━━━━━⬣"
-        ].join("\n"));
+      if(payout.coins) activity.push("💰 +"+formatMoney(payout.coins,ctx));
+      if(payout.xp) activity.push("✦ +"+payout.xp+" EXP");
+      if(payout.materials) activity.push("🎒 +"+payout.materials+" materiales");
+      if(payout.tickets) activity.push("🎟️ +"+payout.tickets+" pases");
+      if(!overview){
+        if(!activity.length) activity.push(action==="cobrar"?"No hay recompensas pendientes.":"Sin cambios.");
+        if(action==="comprar"||action==="mejorar"||payout.coins)activity.push("Saldo: "+formatMoney(balance,ctx));
+        return ctx.reply(frame(action==="cobrar"?"𝐂𝐎𝐁𝐑𝐎":action==="comprar"?"𝐂𝐎𝐌𝐏𝐑𝐀":action==="mejorar"?"𝐌𝐄𝐉𝐎𝐑𝐀":"𝐆𝐀𝐂𝐇𝐀",activity));
       }
-      if(available.length) blocks.push(section("𝐒𝐈𝐍 𝐂𝐎𝐍𝐓𝐑𝐀𝐓𝐀𝐑",available));
-      blocks.push("╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣");
-      return ctx.reply(blocks.join("\n\n"));
+      const upgrading=action==="mejorar";
+      const kinds=isKind(kind)?[kind]:Object.keys(WORKERS).filter(isKind);
+      const cards:WorkerCard[]=kinds.map(k=>{
+        const def=WORKERS[k],w=state.roster[k];
+        const lines:string[]=[];
+        if(!w){
+          lines.push("_Sin contratar_","Precio: "+formatMoney(def.cost,ctx),rewardText(k,newWorker(k,now),ctx)+" por ciclo");
+          lines.push(prefix+"worker comprar "+k);
+        }else if(upgrading){
+          lines.push("Nivel "+w.level+"/"+MAX_LEVEL+(w.level<MAX_LEVEL?" · "+formatMoney(levelCost(k,w),ctx):" · Máximo"));
+          for(const u of UPGRADES){
+            const label=u==="velocidad"?"⚡ Velocidad":u==="produccion"?"💰 Producción":"🛡️ Seguridad";
+            lines.push(label+": "+w[u]+"/5 · "+(w[u]<5?formatMoney(upgradeCost(k,w,u),ctx):"Máximo"));
+          }
+          lines.push(prefix+"worker mejorar "+k+" <mejora>");
+        }else{
+          lines.push("Nivel: *"+w.level+"/"+MAX_LEVEL+"*","⚡ "+w.velocidad+"/5 · 💰 "+w.produccion+"/5 · 🛡️ "+w.seguridad+"/5",rewardText(k,w,ctx),"⏳ "+remaining(w.next-now)+" · Ciclo "+remaining(interval(k,w)));
+        }
+        return {kind:k,title:def.label,body:lines.join("\n"),buttonId:prefix+"worker "+(upgrading?"info":"mejorar")+" "+k,buttonLabel:upgrading?"Ver estado":"Ver mejoras"};
+      });
+      const summary=[upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",...activity,"💰 "+formatMoney(balance,ctx)+" · 🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS].join("\n");
+      if(cards.length===1)return ctx.reply(frame(cards[0].title,[...activity,...cards[0].body.split("\n")]));
+      if(await sendWorkerCarousel(ctx,summary,cards))return;
+      return ctx.reply(frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
+        ...activity,"💰 "+formatMoney(balance,ctx)+" · 🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,
+        ...cards.map(c=>{const w=state.roster[c.kind];return c.title+": "+(w?"Nv. "+w.level+" · "+rewardText(c.kind,w,ctx):"Sin contratar");}),
+        "Detalles: "+prefix+"worker "+(upgrading?"mejorar":"info")+" <tipo>"
+      ]));
     }catch(error){
       console.error("[worker] No fue posible completar la operación:",error);
       return ctx.reply(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐅𝐀𝐋𝐋𝐈𝐃𝐀",["No fue posible completar la operación."]));
