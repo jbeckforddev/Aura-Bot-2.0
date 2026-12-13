@@ -227,10 +227,13 @@ export default {
               const label=attribute?["⚡ ","💰 ","🛡️ "][UPGRADES.indexOf(attribute)]+WORKERS[kind].upgrades[UPGRADES.indexOf(attribute)]:"⬆ Subir nivel";
               const button={id:prefix+"worker accion "+kind+" "+operation+" "+rank+" "+cardOwner(ctx.sender),label};
               activity.push("","Próxima: "+(rank+1)+"/"+max+" · "+formatMoney(cost,ctx));
-              const text=frame(title,activity);
-              if(await sendWorkerRepeat(ctx,{kind,title:WORKERS[kind].label},text,button))return;
-              // Keep the original LinkPreview and a manual alternative if native send fails.
-              activity.push("Comando: "+prefix+"worker "+(attribute?"mejorar "+kind+" "+attribute:"comprar "+kind));
+              // True LinkPreview for the receipt, followed by a media-free continuation.
+              // Never resend the receipt when only the button fails.
+              await respond(frame(title,activity));
+              if(!await sendWorkerRepeat(ctx,"Continuar · "+WORKERS[kind].label,button)){
+                await ctx.reply("Continuar: "+button.id);
+              }
+              return;
             }else activity.push("✅ "+(attribute?WORKERS[kind].upgrades[UPGRADES.indexOf(attribute)]+" al máximo.":"Nivel máximo alcanzado."));
           }
         }

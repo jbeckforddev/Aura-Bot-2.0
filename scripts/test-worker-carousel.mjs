@@ -46,18 +46,17 @@ test("missing carousel transport returns false for text fallback",async()=>{
   assert.equal(await sendWorkerCarousel({sock:{}},"Trabajadores",[]),false);
 });
 
-test("single interactive confirmation carries the worker image and one guarded next action",()=>{
+test("standalone continuation is text-only and carries one guarded action",()=>{
   const button={id:".worker accion explorador nivel 3 owner",label:"⬆ Subir nivel"};
-  const media={directPath:"/test",mediaKey:new Uint8Array(32),width:960,height:320};
-  const msg=proto.Message.decode(proto.Message.encode(buildWorkerRepeat("Próxima: 4/10",button,media)).finish());
-  const i=msg.viewOnceMessage.message.interactiveMessage;
-  assert.equal(i.header.imageMessage.directPath,media.directPath);
-  assert.equal(i.body.text,"Próxima: 4/10");
+  const msg=proto.Message.decode(proto.Message.encode(buildWorkerRepeat("Continuar · Explorador",button)).finish());
+  const i=msg.interactiveMessage;
+  assert.equal(i.header.hasMediaAttachment,false);
+  assert.ok(!i.header.imageMessage&&!i.header.jpegThumbnail&&!i.header.videoMessage);
+  assert.equal(i.body.text,"Continuar · Explorador");
   assert.equal(i.nativeFlowMessage.buttons.length,1);
   assert.deepEqual(JSON.parse(i.nativeFlowMessage.buttons[0].buttonParamsJson),{display_text:button.label,id:button.id});
-  assert.ok(!i.carouselMessage&&!msg.extendedTextMessage);
-  assert.throws(()=>buildWorkerRepeat("Texto",button,{}));
+  assert.ok(!i.carouselMessage&&!msg.extendedTextMessage&&!msg.imageMessage);
 });
 test("repeat unsupported transport returns false",async()=>{
-  assert.equal(await sendWorkerRepeat({sock:{}},{kind:"explorador",title:"Explorador"},"Texto",{id:"x",label:"x"}),false);
+  assert.equal(await sendWorkerRepeat({sock:{}},"Continuar",{id:"x",label:"x"}),false);
 });

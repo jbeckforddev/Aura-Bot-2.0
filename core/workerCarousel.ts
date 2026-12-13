@@ -55,27 +55,25 @@ export async function sendWorkerPreview(ctx:CommandContext,card:PreviewCard,text
   }catch(error){cache.delete(card.kind+":thumbnail-link");console.warn("[worker-preview] Vista de texto:",error);return false;}
 }
 
-// A native quick reply and extendedTextMessage LinkPreview are separate WA message types.
-export function buildWorkerRepeat(text:string,button:{id:string;label:string},media:proto.Message.IImageMessage):proto.IMessage{
-  if(!media.directPath||!media.mediaKey)throw new Error("Missing worker image media");
+// A genuine extended-text LinkPreview cannot contain a native quick reply.
+// Send the continuation separately, without image media or duplicate receipt text.
+export function buildWorkerRepeat(text:string,button:{id:string;label:string}):proto.IMessage{
   const I=proto.Message.InteractiveMessage;
-  const interactive=I.create({
-    header:I.Header.create({hasMediaAttachment:true,imageMessage:media}),
+  return {interactiveMessage:I.create({
+    header:I.Header.create({hasMediaAttachment:false}),
     body:I.Body.create({text}),
     nativeFlowMessage:I.NativeFlowMessage.create({buttons:[{name:"quick_reply",buttonParamsJson:JSON.stringify({display_text:button.label,id:button.id})}],messageParamsJson:"{}",messageVersion:2})
-  });
-  return {viewOnceMessage:{message:{messageContextInfo:{deviceListMetadata:{},deviceListMetadataVersion:2},interactiveMessage:interactive}}};
+  })};
 }
-export async function sendWorkerRepeat(ctx:CommandContext,card:PreviewCard,text:string,button:{id:string;label:string}):Promise<boolean>{
+export async function sendWorkerRepeat(ctx:CommandContext,text:string,button:{id:string;label:string}):Promise<boolean>{
   if(!ctx.sock.user?.id||typeof ctx.sock.relayMessage!=="function")return false;
   try{
-    const media=await workerMedia(ctx,card.kind,false);if(!media)return false;
-    const content=buildWorkerRepeat(text,button,media);
-    const message=generateWAMessageFromContent(ctx.from,content,{userJid:ctx.sock.user.id,quoted:ctx.msg as WAMessage});
+    const content=buildWorkerRepeat(text,button);
+    const message=generateWAMessageFromContent(ctx.from,content,{userJid:ctx.sock.user.id});
     if(!message.message||!message.key.id)return false;
     await ctx.sock.relayMessage(ctx.from,message.message,{messageId:message.key.id,additionalNodes:[{tag:"biz",attrs:{},content:[{tag:"interactive",attrs:{type:"native_flow",v:"1"},content:[{tag:"native_flow",attrs:{v:"9",name:"mixed"}}]}]}]});
     return true;
-  }catch(error){cache.delete(card.kind+":image");console.warn("[worker-repeat] Vista normal:",error);return false;}
+  }catch(error){console.warn("[worker-repeat] Continuación en texto:",error);return false;}
 }
 
 export function decorateWorkerCard(body:string):string{
