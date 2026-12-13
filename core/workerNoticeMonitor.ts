@@ -53,10 +53,11 @@ export async function runWorkerNoticeTick(){
         if(!participant?.id||!botParticipant||(meta.announce&&!botParticipant.admin)){store.defer(row,Date.now());continue;}
         invalidateGroupDbCache(row.group);
         if(blocked(db.getGroup(row.group),sock,row,ids)){store.defer(row,Date.now());continue;}
+        if(!store.isCurrent(row))continue;
         // Commit queued finds before the Gacha transaction; independent of the notification setting.
         if(current.state.roster.recolector||current.state.finds?.length){
           const paid=settleCollector(row.recipient,Date.now());
-          if(paid.materials&&row.enabled)await sock.sendMessage(row.group,{text:"🎒 @"+participant.id.split("@")[0]+" · Materiales anteriores acreditados: +"+paid.materials,mentions:[participant.id]});
+          if(paid.materials&&row.enabled)await sock.sendMessage(row.group,{text:["╭〔 🎒 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ 𝐌𝐀𝐓𝐄𝐑𝐈𝐀𝐋𝐄𝐒 𝐀𝐍𝐓𝐄𝐑𝐈𝐎𝐑𝐄𝐒","╰━━━━━━━━━━━━⬣","┃ @"+participant.id.split("@")[0],"┃ Acreditados: +"+paid.materials,"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n"),mentions:[participant.id]});
           const delivered=deliverWorkerDiscovery(row.recipient,row.group,row.recipient);
           if(delivered&&row.enabled){try{await sendWorkerDiscovery({sock,from:row.group},delivered,participant.id);}catch(error){console.warn("[worker-discovery] Aviso no enviado:",error);}}
         }
