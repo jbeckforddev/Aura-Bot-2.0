@@ -3,7 +3,7 @@ import { hasGachaDraw, saveGachaDraw } from "../../database/gachaDB.ts";
 import type { CommandContext } from "../../types/index.d.ts";
 import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/economyRuntime.ts";
 import { withEconomyTransaction, recordWorkerOperation } from "../../database/AuraDB.ts";
-import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
+import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
 
 const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:CommandContext)=>{
@@ -113,6 +113,8 @@ export default {
         "Comprar otra vez: sube el nivel general (1–10).",
         "Mejoras independientes: velocidad · produccion · seguridad (0–5)",
         "Velocidad: "+SPEED_REDUCTIONS.slice(1).map((v,i)=>(i+1)+"/5: -"+v+"%").join(" · "),
+        "Minero al máximo: -66.67% · 8h por ciclo.",
+        "Bono progresivo de nivel y producción: hasta x3.",
         ...Object.values(WORKERS).map(w=>w.label+" · Ciclo base: "+remaining(w.minutes*60000)),
         "Explorador: pases para sorteos gacha; reclama con claim."
       ]));
@@ -157,7 +159,7 @@ export default {
           "╭〔 "+def.label.toUpperCase()+" 〕⬣",
           "┃ Nivel: *"+w.level+"/"+MAX_LEVEL+"*",
           "┃",
-          "┃ ⚡ Velocidad: "+w.velocidad+"/5 (-"+SPEED_REDUCTIONS[w.velocidad]+"%)",
+          "┃ ⚡ Velocidad: "+w.velocidad+"/5 (-"+speedReduction(k,w)+"%)",
           "┃ 💰 Producción: "+w.produccion+"/5",
           "┃ 🛡️ Seguridad: "+w.seguridad+"/5",
           "┃",

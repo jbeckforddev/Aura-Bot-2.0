@@ -25,11 +25,11 @@ export function recoverPass(state:WorkerState,now:number,hasDraw:(p:WorkerPendin
   return refund;
 }
 export const MAX_LEVEL = 10;
-export const CYCLE_VERSION = 3;
+export const CYCLE_VERSION = 4;
 export const SPEED_REDUCTIONS = [0,14,28,42,51,60] as const;
 const V2_MINUTES:Record<WorkerKind,number> = {minero:720,hacker:840,recolector:360,explorador:1200};
 const LEGACY_MINUTES:Record<WorkerKind,number> = {minero:180,hacker:120,recolector:240,explorador:480};
-export const MAX_TICKETS = 5;
+export const MAX_TICKETS = 15;
 export const MAX_CYCLES = 8;
 export const REDEEM_DELAY = 60000;
 export function workerDrawAllowed(restricted: unknown, categories: unknown, names: readonly string[]): boolean {
@@ -39,7 +39,11 @@ export function workerDrawAllowed(restricted: unknown, categories: unknown, name
 }
 export function isKind(s:string): s is WorkerKind { return Object.hasOwn(WORKERS,s); }
 export function isUpgrade(s:string): s is Upgrade { return (UPGRADES as readonly string[]).includes(s); }
+export function speedReduction(kind:WorkerKind,w:Worker):number {
+  return kind==="minero"&&w.velocidad===5?66.67:(SPEED_REDUCTIONS[w.velocidad]??0);
+}
 export function interval(kind:WorkerKind,w:Worker):number {
+  if(kind==="minero"&&w.velocidad===5)return WORKERS[kind].minutes*60000/3;
   return Math.round(WORKERS[kind].minutes * 60000 * (100 - (SPEED_REDUCTIONS[w.velocidad] ?? 0))/100);
 }
 export function upgradeCost(kind:WorkerKind,w:Worker,upgrade:Upgrade):number {
@@ -54,7 +58,11 @@ export function levelUpWorker(w:Worker):void {
 }
 export function workerReward(kind:WorkerKind,w:Worker) {
   const factor=(100+(w.level-1)*20)*(100+w.produccion*25)*(80+w.seguridad*4);
-  return {coins:Math.floor(WORKERS[kind].coins*factor/1000000),xp:Math.floor(WORKERS[kind].xp*factor/1000000),materials:Math.floor(WORKERS[kind].materials*factor/1000000),tickets:kind==="explorador"?Math.min(MAX_TICKETS,Math.max(1,Math.floor(factor/1000000))):0};
+  // The extra multiplier grows with general level and production, from 1x to 3x.
+  const bonus=45+2*(w.level-1)*w.produccion;
+  const scaled=factor*bonus;
+  const denominator=45000000;
+  return {coins:Math.floor(WORKERS[kind].coins*scaled/denominator),xp:Math.floor(WORKERS[kind].xp*scaled/denominator),materials:Math.floor(WORKERS[kind].materials*scaled/denominator),tickets:kind==="explorador"?Math.min(MAX_TICKETS,Math.max(1,Math.floor(scaled/denominator))):0};
 }
 export function newWorker(kind:WorkerKind,now:number):Worker {
   const w={level:1,velocidad:0,produccion:0,seguridad:0,next:0,cycleVersion:CYCLE_VERSION}; w.next=now+interval(kind,w); return w;
@@ -86,7 +94,9 @@ export function settleWorkers(state:WorkerState,now:number) {
     const w=state.roster[kind]; if(!w) continue;
     const migrating=w.cycleVersion!==CYCLE_VERSION;
     // Settle already earned old cycles before moving the unfinished cycle to the new schedule.
-    const period=!migrating?interval(kind,w):w.cycleVersion===2
+    const period=!migrating?interval(kind,w):w.cycleVersion===3
+      ?Math.round(WORKERS[kind].minutes*60000*(100-(SPEED_REDUCTIONS[w.velocidad]??0))/100)
+      :w.cycleVersion===2
       ?Math.round(V2_MINUTES[kind]*60000*(100-w.velocidad*6)/100)
       :Math.round(LEGACY_MINUTES[kind]*60000*(100-w.velocidad*8)/100);
     const elapsed=w.next<=now?1+Math.floor((now-w.next)/period):0;

@@ -11,7 +11,7 @@ test("payout once; multiple sockets observe same stored next timestamp",()=>{
 });
 test("catch-up bounded; explorer ticket cap; invalid state ignored",()=>{
   const now=1000000000;
-  const s=readWorkers({tickets:4,roster:{bad:{next:2}}});
+  const s=readWorkers({tickets:MAX_TICKETS-1,roster:{bad:{next:2}}});
   s.roster.explorador=newWorker("explorador",now);
   const due=s.roster.explorador.next+interval("explorador",s.roster.explorador)*100;
   const result=settleWorkers(s,due);
@@ -59,13 +59,13 @@ test("durable gacha receipt suppresses refund; stale token cannot refund new res
   assert.equal(s.tickets,0);
 });
 test("pending pass occupies one slot and refund preserves cap",()=>{
-  const now=1000000000,s=readWorkers({tickets:5});
+  const now=1000000000,s=readWorkers({tickets:MAX_TICKETS});
   reservePass(s,"one","group",now);
   s.roster.explorador=newWorker("explorador",now);
   const due=s.roster.explorador.next;
   assert.equal(settleWorkers(s,due).tickets,0);
   assert.equal(recoverPass(s,due,()=>false),true);
-  assert.equal(s.tickets,5);
+  assert.equal(s.tickets,MAX_TICKETS);
 });
 
 test("receipt identity survives a change in resolved JID",()=>{
@@ -114,7 +114,7 @@ test("minero rewards at level two and settlement are correct",()=>{
 });
 
 test("long cycles stay significant even with maximum speed",()=>{
-  const expected={minero:[1440,576],hacker:[1200,480],recolector:[960,384],explorador:[1800,720]};
+  const expected={minero:[1440,480],hacker:[1200,480],recolector:[960,384],explorador:[1800,720]};
   for(const kind of Object.keys(WORKERS)){
     const w=newWorker(kind,1000000000);
     assert.equal(interval(kind,w),expected[kind][0]*60000);
@@ -146,7 +146,7 @@ test("all five speed reductions are significant but have diminishing returns",()
   assert.deepEqual(SPEED_REDUCTIONS,[0,14,28,42,51,60]);
   for(let i=0;i<=5;i++){
     w.velocidad=i;
-    assert.equal(interval("minero",w),1440*60000*(100-SPEED_REDUCTIONS[i])/100);
+    assert.equal(interval("minero",w),i===5?480*60000:1440*60000*(100-SPEED_REDUCTIONS[i])/100);
   }
 });
 test("v2 migration preserves fractional progress, payouts and does not repeat",()=>{
@@ -154,7 +154,7 @@ test("v2 migration preserves fractional progress, payouts and does not repeat",(
   const s=readWorkers({roster:{minero:{level:2,velocidad:3,produccion:0,seguridad:0,next:now+720*60000*.82/2,cycleVersion:2}}});
   assert.equal(settleWorkers(s,now).coins,0);
   assert.equal(s.roster.minero.next,now+1440*60000*.58/2);
-  assert.equal(s.roster.minero.cycleVersion,3);
+  assert.equal(s.roster.minero.cycleVersion,CYCLE_VERSION);
   const due=s.roster.minero.next;
   assert.equal(settleWorkers(readWorkers(JSON.parse(JSON.stringify(s))),now+60000).coins,0);
   assert.equal(s.roster.minero.next,due);
@@ -183,8 +183,29 @@ test("all four workers settle independently; materials survive restart and canno
   assert.equal(readWorkers({materials:-1}).materials,0);
 });
 test("explorer improved reward respects inventory cap",()=>{
-  const now=1000000000,s=readWorkers({tickets:4});
+  const now=1000000000,s=readWorkers({tickets:MAX_TICKETS-1});
   const w=newWorker("explorador",now);Object.assign(w,{level:10,produccion:5,seguridad:5});s.roster.explorador=w;
-  assert.equal(workerReward("explorador",w).tickets,5);
-  assert.equal(settleWorkers(s,w.next).tickets,1);assert.equal(s.tickets,5);
+  assert.equal(workerReward("explorador",w).tickets,15);
+  assert.equal(settleWorkers(s,w.next).tickets,1);assert.equal(s.tickets,MAX_TICKETS);
+});
+
+
+test("initial rewards unchanged, maximum rewards tripled and minero cycle eight hours",()=>{
+  const expected={minero:[4800,113400,480,"coins"],hacker:[72,1701,480,"xp"],recolector:[8,189,384,"materials"],explorador:[1,15,720,"tickets"]};
+  for(const kind of Object.keys(WORKERS)){
+    const w=newWorker(kind,1000000000),[initial,max,minutes,key]=expected[kind];
+    assert.equal(workerReward(kind,w)[key],initial);
+    Object.assign(w,{level:10,velocidad:5,produccion:5,seguridad:5});
+    assert.equal(workerReward(kind,w)[key],max);
+    assert.equal(interval(kind,w),minutes*60000);
+  }
+});
+test("v3 max speed miner migrates remaining cycle once without duplicating payments",()=>{
+  const now=1000000000,s=readWorkers({roster:{minero:{level:10,velocidad:5,produccion:5,seguridad:5,next:now+288*60000,cycleVersion:3}}});
+  assert.equal(settleWorkers(s,now).coins,0);
+  assert.equal(s.roster.minero.next,now+240*60000);
+  assert.equal(s.roster.minero.cycleVersion,CYCLE_VERSION);
+  const due=s.roster.minero.next;
+  assert.equal(settleWorkers(s,due).coins,113400);
+  assert.equal(settleWorkers(s,due).coins,0);
 });
