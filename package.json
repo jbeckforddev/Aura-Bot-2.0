@@ -6,6 +6,7 @@
   "main": "main.ts",
   "scripts": {
     "start": "node --expose-gc --import=tsx main.ts",
+    "test:signal": "node test/curve-scratch.mjs && node --import=tsx test/signal-tuning.mjs",
     "prev": "node --expose-gc dist/main.js",
     "test": "tsx --watch --inspect main.ts",
     "build": "tsc --noEmit false --outDir dist",

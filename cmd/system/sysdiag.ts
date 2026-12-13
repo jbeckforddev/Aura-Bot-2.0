@@ -1,3 +1,4 @@
+import { signalStatus } from "../../signal-tuning.mjs";
 import { cpuReport } from "../../core/cpuProbe.ts";
 import { reconnectStats } from "../../core/reconnectPolicy.ts";
 import { getDownloadQueueStatus } from "../../core/downloadUtils.ts";
@@ -199,6 +200,7 @@ export default {
       `┃ 🆔 *PID:* \`${pid}\``,
       `┃ 🟢 *Node.js:* \`${nodeVersion}\` (\`${arch}\`)`,
       `┃ 🤖 *Subbots activos:* \`${fmt(activeSubBots)}\``,
+      `┃ Signal: ${signalStatus()}`,
       `┃ 🔄 Reconexiones pendientes: ${retries.waiting} · por 403: ${retries.forbidden}`,
       `┃ ⏱️ *Uptime proceso:* \`${Math.floor(process.uptime())}s\``,
       `┃ 📊 *CPU (100% por núcleo):* \`${cpuPercent.toFixed(1)}%\``,
