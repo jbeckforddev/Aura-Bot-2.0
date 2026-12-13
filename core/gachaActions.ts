@@ -6,6 +6,7 @@ import { economyTarget } from "./economyRuntime.ts";
 import { getTargetJids } from "./groupUtils.ts";
 import { formatMoney } from "./economyConfig.ts";
 import { getGachaCharacters, gachaImageAllowed, type GachaCharacter } from "./gachaRuntime.ts";
+import { selectPreview, variantDetails, variantLine } from "./gachaPreview.ts";
 import {
   acceptTrade, deleteFavorite, deleteOwnedCard, getFavorite, getClaimMessage, favoriteRankings,
   giveCards, imageKey, listOwned, listSales, makeTrade, purchaseCard,
@@ -119,41 +120,39 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
         if(!query) return reply(ctx,"Uso: "+suffix(ctx,action)+" <personaje> [#ID]");
         const {term,image}=readQuery(query);
         const c=character(term);
-        const chosen=image===null || image===-1 ? c.images[0] : c.images.find(img=>img.id===image);
-        if(image!==null && image!==-1 && !c.images.some(img=>img.id===image)) throw new Error("Esa imagen no existe.");
-        const variants=c.images.map(i=>({id:i.id,owner:getGachaOwnership(ctx.from,c.id,i.id)}));
-        const selected=image===null?variants:image===-1?variants.filter(v=>v.owner?.legacy).slice(0,1):variants.filter(v=>v.id===image);
-        if(image===-1&&!selected.length) throw new Error("No hay propiedad antigua para este personaje.");
         const votes=voteCount(ctx.from,c.id);
+        const variants=c.images.map(i=>({
+          ...variantDetails(c,i,votes),
+          owner:getGachaOwnership(ctx.from,c.id,i.id)
+        }));
+        const chosen=selectPreview(variants,image,action==="wimage"?randomInt:()=>0);
+        if(!chosen) throw new Error(image===-1?"No hay propiedad antigua para este personaje.":"Esa imagen no existe.");
         const free=variants.filter(v=>!v.owner).length;
-        const cardValue=formatMoney(c.value+votes*100,ctx);
-        // A character lookup shows every registered variant; #ID narrows ownership only.
-        const display=selected;
-        const mentions=[...new Set(display.flatMap(v=>v.owner?[v.owner.user_id]:[]))];
+        const cardValue=formatMoney(chosen.value,ctx);
+        const ownerText=(v:typeof chosen)=>v.owner?"Ocupada por "+tag(v.owner.user_id)+(v.owner.legacy?" (propiedad antigua)":""):"Libre";
+        const mentions=[...new Set(variants.flatMap(v=>v.owner?[v.owner.user_id]:[]))];
         const text=[
           "╭〔 🎴 "+fytBold(c.name.toUpperCase())+" 〕━⬣",
-          "┃ Serie: "+(c.source||"Sin serie"),
-          "┃ Rareza: "+c.rarity,
+          "┃ ID: #"+chosen.id,
+          "┃ Serie: "+chosen.source,
+          "┃ Rareza: "+chosen.rarity,
           "┃ Variantes: "+variants.length,
-          "┃ Tipo: "+c.type,
+          "┃ Tipo: "+chosen.type,
           "┃ Valor: "+cardValue,
           "┃ Votos: "+votes,
+          "┃ Estado: "+ownerText(chosen),
           "┃ Libres: "+free+"/"+variants.length,
-          "┃ Estado: "+(free===0?"Ocupado":free===variants.length?"Disponible":"Parcialmente ocupado"),
           "╰━━━━━━━━━━━━⬣",
           "╭〔 𝐕𝐀𝐑𝐈𝐀𝐍𝐓𝐄𝐒 〕⬣",
-          // Shared rarity, type and value are already displayed in the character header.
-          ...display.map(v=>"┃ #"+v.id+" · "+(v.owner?"Ocupada por "+tag(v.owner.user_id)+(v.owner.legacy?" (propiedad antigua)":""):"Libre")),
-          ...(action==="wimage"&&image===null&&chosen?["┃ Imagen de muestra: #"+chosen.id,"┃ Ver otra: "+suffix(ctx,"vw")+" "+c.name+" #ID"]:[]),
+          ...variants.map(v=>"┃ "+variantLine(chosen,v,ownerText(v),value=>formatMoney(value,ctx))),
+          ...(action==="wimage"?["┃ Imagen de muestra: #"+chosen.id,"┃ Ver otra: "+suffix(ctx,"vw")+" "+c.name+" #ID"]:[]),
           ...(c.name==="Sakura Miku"?["┃ Art by KEI © Crypton Future Media, INC. www.piapro.net"]:[]),
           "╰━━━━━━━━━━━━⬣",
         ].join("\n");
         if(action==="wimage") {
-          if(!chosen) throw new Error("Este personaje no tiene imágenes válidas.");
           if(!gachaImageAllowed(c.id)) return reply(ctx,text+"\nImagen oficial: https://piapro.net/intl/en_character.html",mentions);
-          // Keep long ownership lists out of image captions so no card details are truncated.
           if(text.length>900) {
-            try { await ctx.reply({image:{url:chosen.url},caption:c.name+" · #"+chosen.id+" · "+c.rarity+" · "+cardValue}); }
+            try { await ctx.reply({image:{url:chosen.url},caption:c.name+" · #"+chosen.id+" · "+chosen.rarity}); }
             catch { return reply(ctx,text+"\nImagen no disponible temporalmente.",mentions); }
             return reply(ctx,text,mentions);
           }

@@ -21,6 +21,10 @@ export interface GachaCharacter {
 export interface GachaImageVariant {
   id: number;
   url: string;
+  rarity?: GachaRarity;
+  type?: string;
+  source?: string;
+  value?: number;
 }
 
 const RARITY_WEIGHTS: Record<GachaRarity, number> = {
@@ -77,7 +81,16 @@ function loadCharacters(): GachaCharacter[] {
       if (!Number.isSafeInteger(imageId) || imageId < 0 || !/^https?:\/\//i.test(url)) {
         return [];
       }
-      return [{ id: imageId, url }];
+      // Optional image-level metadata is read for the card preview. Existing entries inherit the character.
+      const imageRarity = typeof imageData.rarity === "string" ? imageData.rarity.trim() : "";
+      const source = imageData.source ?? imageData.sourge;
+      return [{
+        id: imageId, url,
+        ...(imageRarity ? { rarity: normalizeRarity(imageRarity) } : {}),
+        ...(typeof imageData.type === "string" && imageData.type.trim() ? {type:imageData.type.trim()} : {}),
+        ...(typeof source === "string" && source.trim() ? {source:source.trim()} : {}),
+        ...(typeof imageData.value === "number" && Number.isSafeInteger(imageData.value) && imageData.value >= 0 ? {value:imageData.value} : {}),
+      }];
     });
     if (images.length === 0) return [];
 
