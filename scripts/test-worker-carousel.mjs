@@ -46,20 +46,19 @@ test("missing carousel transport returns false for text fallback",async()=>{
   assert.equal(await sendWorkerCarousel({sock:{}},"Trabajadores",[]),false);
 });
 
-test("single interactive receipt embeds a contextual preview and one guarded action without media attachment",()=>{
+test("single plain native receipt retains complete text and guarded action",()=>{
   const button={id:".worker accion explorador nivel 3 owner",label:"⬆ Subir nivel"};
-  const thumbnail=new Uint8Array([255,216,255,217]);
-  const msg=proto.Message.decode(proto.Message.encode(buildWorkerRepeat({kind:"explorador",title:"Explorador"},"Próxima: 4/10",button,thumbnail)).finish());
+  const text="COMPRA\nPróxima: 4/10";
+  const msg=proto.Message.decode(proto.Message.encode(buildWorkerRepeat(text,button)).finish());
   const i=msg.interactiveMessage;
   assert.equal(i.header.hasMediaAttachment,false);
   assert.ok(!i.header.imageMessage&&!i.header.jpegThumbnail&&!i.header.videoMessage);
-  assert.equal(i.body.text,"Próxima: 4/10");
-  assert.equal(i.contextInfo.externalAdReply.title,"AURA REED · Explorador");
-  assert.deepEqual([...i.contextInfo.externalAdReply.thumbnail],[...thumbnail]);
+  assert.ok(!i.contextInfo?.externalAdReply);
+  assert.equal(i.body.text,text);
   assert.equal(i.nativeFlowMessage.buttons.length,1);
   assert.deepEqual(JSON.parse(i.nativeFlowMessage.buttons[0].buttonParamsJson),{display_text:button.label,id:button.id});
   assert.ok(!i.carouselMessage&&!msg.extendedTextMessage&&!msg.imageMessage);
 });
 test("repeat unsupported transport returns false",async()=>{
-  assert.equal(await sendWorkerRepeat({sock:{}},{kind:"explorador",title:"Explorador"},"Continuar",{id:"x",label:"x"}),false);
+  assert.equal(await sendWorkerRepeat({sock:{}},"Continuar",{id:"x",label:"x"}),false);
 });
