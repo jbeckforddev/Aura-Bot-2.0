@@ -3,7 +3,8 @@ import { db, getWorkerNoticeStore, invalidateGroupDbCache, invalidateBotDbCache 
 import { getActiveBotSockets } from "../connection/activeBotRegistry.ts";
 import { isPrimaryBotForGroup } from "./groupModeration.ts";
 import { formatMoney } from "./economyConfig.ts";
-import { WORKERS } from "./workerEconomy.ts";
+import { WORKERS, JACKPOT_EVENTS, type WorkerKind } from "./workerEconomy.ts";
+import { sendWorkerPreview } from "./workerCarousel.ts";
 import type { ExtendedWASocket } from "../types/index.d.ts";
 
 const jid=(value:unknown)=>jidNormalizedUser(String(value||""));
@@ -52,9 +53,23 @@ export async function runWorkerNoticeTick(){
         invalidateGroupDbCache(row.group);
         if(blocked(db.getGroup(row.group),sock,row,ids)){store.defer(row,Date.now());continue;}
         const notices=store.claim(row,Date.now());if(!notices.length)continue;
-        const lines=notices.map(n=>WORKERS[n.kind].label+": +"+(n.kind==="minero"?formatMoney(n.amount,row.bot):n.kind==="hacker"?n.amount+" EXP":n.kind==="recolector"?n.amount+" materiales":n.amount+" pase(s) Gacha"));
-        const text=["╭〔 🔔 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ 𝐍𝐔𝐄𝐕𝐀𝐒 𝐑𝐄𝐂𝐎𝐌𝐏𝐄𝐍𝐒𝐀𝐒","╰━━━━━━━━━━━━⬣","┃ @"+participant.id.split("@")[0].split(":")[0],...lines.map(l=>"┃ "+l),"┃ Cobra con "+row.prefix+"worker cobrar","╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
-        await sock.sendMessage(row.group,{text,mentions:[participant.id]});
+        const amount=(kind:WorkerKind,n:number)=>kind==="minero"?formatMoney(n,row.bot):kind==="hacker"?n+" EXP":kind==="recolector"?n+" materiales":n+" pase(s) Gacha";
+        const mention="@"+participant.id.split("@")[0].split(":")[0];
+        const regular=notices.filter(n=>!n.jackpot);
+        if(regular.length){
+          const lines=regular.map(n=>WORKERS[n.kind].label+": +"+amount(n.kind,n.amount));
+          const text=["╭〔 🔔 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ 𝐍𝐔𝐄𝐕𝐀𝐒 𝐑𝐄𝐂𝐎𝐌𝐏𝐄𝐍𝐒𝐀𝐒","╰━━━━━━━━━━━━⬣","┃ "+mention,...lines.map(l=>"┃ "+l),"┃ Cobra con "+row.prefix+"worker cobrar","╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
+          await sock.sendMessage(row.group,{text,mentions:[participant.id]});
+        }
+        for(const n of notices.filter(n=>n.jackpot)){
+          const text=["╭〔 💎 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ 𝐉𝐀𝐂𝐊𝐏𝐎𝐓","╰━━━━━━━━━━━━⬣",
+            "┃ "+mention,"┃ "+WORKERS[n.kind].label+" · "+JACKPOT_EVENTS[n.kind],
+            "┃ Premio extra: +"+amount(n.kind,n.jackpot??0),"┃ Nuevo disponible: "+amount(n.kind,n.amount),
+            "┃ Cobra con "+row.prefix+"worker cobrar","╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
+          if(!await sendWorkerPreview({sock,from:row.group},{kind:n.kind,title:WORKERS[n.kind].label},text,[participant.id])){
+            await sock.sendMessage(row.group,{text,mentions:[participant.id]});
+          }
+        }
       }catch(error){store.defer(row,Date.now());console.warn("[worker-avisos]",error);}
     }
   }finally{running=false;}

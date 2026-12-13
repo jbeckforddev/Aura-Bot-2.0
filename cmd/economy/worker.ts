@@ -4,7 +4,7 @@ import { hasGachaDraw, saveGachaDraw } from "../../database/gachaDB.ts";
 import type { CommandContext } from "../../types/index.d.ts";
 import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/economyRuntime.ts";
 import { withEconomyTransaction, recordWorkerOperation, syncWorkerNotices } from "../../database/AuraDB.ts";
-import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
+import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, enableWorkerJackpots, JACKPOT_EVENTS, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
 import { sendWorkerPreview, sendWorkerCarousel, sendWorkerRepeat, type WorkerCard } from "../../core/workerCarousel.ts";
 
@@ -112,6 +112,7 @@ function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string,guar
       else {const id=randomUUID();if(reservePass(state,id,ctx.from,now,ctx.sender)) token=id;}
     }
     if(!Number.isSafeInteger(balance)||balance<0) throw new Error("Saldo fuera de rango.");
+    enableWorkerJackpots(state);
     saveEconomy(ctx,ctx.sender,{...user,bolsillo:balance,coins:balance,workerEconomy:state});
     if(payout.xp>0) addEconomyXp(ctx.sender,payout.xp);
     syncNotices(ctx,state,now);
@@ -167,6 +168,7 @@ export default {
         "*"+prefix+"worker cobrar* · Recoger ganancias",
         "*"+prefix+"worker canjear* · Usar pase Gacha",
         "*"+prefix+"worker avisos on/off* · Notificaciones",
+        "Jackpot: 0.5% por ciclo · x3–x5 de recompensa.",
         "",
         "Tipos: minero, hacker, recolector, explorador.",
         "Mejoras: velocidad, produccion, seguridad."
@@ -204,6 +206,10 @@ export default {
       if(payout.xp) activity.push("✦ +"+payout.xp+" EXP");
       if(payout.materials) activity.push("🎒 +"+payout.materials+" materiales");
       if(payout.tickets) activity.push("🎟️ +"+payout.tickets+" pases");
+      for(const j of payout.jackpots??[]){
+        const amount=j.kind==="minero"?formatMoney(j.bonus,ctx):j.kind==="hacker"?j.bonus+" EXP":j.kind==="recolector"?j.bonus+" materiales":j.bonus+" pases Gacha";
+        activity.push("💎 JACKPOT · "+WORKERS[j.kind].label+" · "+JACKPOT_EVENTS[j.kind],"Extra incluido: +"+amount);
+      }
       if(overview&&(payout.coins||payout.xp||payout.materials||payout.tickets))activity.unshift("*Recompensas acreditadas*");
       if(!overview){
         if(!activity.length) activity.push(action==="cobrar"?"No hay recompensas pendientes.":"Sin cambios.");
