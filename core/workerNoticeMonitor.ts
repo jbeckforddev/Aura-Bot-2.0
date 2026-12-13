@@ -68,14 +68,14 @@ export async function runWorkerNoticeTick(){
         const regular=notices.filter(n=>!n.jackpot);
         if(regular.length){
           const lines=regular.map(n=>WORKERS[n.kind].label+": +"+amount(n.kind,n.amount));
-          const text=["╭〔 🔔 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ 𝐍𝐔𝐄𝐕𝐀𝐒 𝐑𝐄𝐂𝐎𝐌𝐏𝐄𝐍𝐒𝐀𝐒","╰━━━━━━━━━━━━⬣","┃ "+mention,...lines.map(l=>"┃ "+l),"┃ Cobra con "+row.prefix+"worker cobrar","╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
+          const text=["╭〔 🔔 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ 𝐍𝐔𝐄𝐕𝐀𝐒 𝐑𝐄𝐂𝐎𝐌𝐏𝐄𝐍𝐒𝐀𝐒","╰━━━━━━━━━━━━⬣","┃ "+mention,...lines.map(l=>"┃ "+l),"┃ 📥 Cobra con "+row.prefix+"worker cobrar",...(regular.some(n=>n.kind==="explorador")?["┃ 🎟️ Utiliza con "+row.prefix+"worker canjear"]:[]),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
           await sock.sendMessage(row.group,{text,mentions:[participant.id]});
         }
         for(const n of notices.filter(n=>n.jackpot)){
           const text=["╭〔 💎 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ 𝐉𝐀𝐂𝐊𝐏𝐎𝐓","╰━━━━━━━━━━━━⬣",
             "┃ "+mention,"┃ "+WORKERS[n.kind].label+" · "+JACKPOT_EVENTS[n.kind],
             "┃ Premio extra: +"+amount(n.kind,n.jackpot??0),"┃ Nuevo disponible: "+amount(n.kind,n.amount),
-            "┃ Cobra con "+row.prefix+"worker cobrar","╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
+            "┃ 📥 Cobra con "+row.prefix+"worker cobrar",...(n.kind==="explorador"?["┃ 🎟️ Utiliza con "+row.prefix+"worker canjear"]:[]),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
           if(!await sendWorkerPreview({sock,from:row.group},{kind:n.kind,title:WORKERS[n.kind].label},text,[participant.id])){
             await sock.sendMessage(row.group,{text,mentions:[participant.id]});
           }
