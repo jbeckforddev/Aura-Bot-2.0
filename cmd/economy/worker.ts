@@ -189,15 +189,34 @@ export default {
       // Link preview and interactive carousel are different message types.
       // Always send the navigable summary first, even if the client cannot render text-only cards.
       if(!await sendWorkerPreview(ctx,{kind:"menu",title:upgrading?"MEJORAS":"TRABAJADORES"},summary))await ctx.reply(summary);
+      const roles={
+        minero:"Extrae recursos para generar AuraCoins.",
+        hacker:"Genera EXP para subir tu nivel de usuario.",
+        recolector:"Acumula materiales en tu inventario.",
+        explorador:"Consigue pases para sorteos Gacha adicionales."
+      } as const;
       const slides=cards.map(card=>{
-        const w=state.roster[card.kind];
-        const lines=w?upgrading
-          ?["⭐ Nivel: "+w.level+"/"+MAX_LEVEL,"⚡ "+w.velocidad+"/5 · 💰 "+w.produccion+"/5 · 🛡️ "+w.seguridad+"/5"]
-          :["⭐ Nivel: "+w.level+"/"+MAX_LEVEL,rewardText(card.kind,w,ctx),"⏳ Pago: "+remaining(w.next-now)]
-          :["_Sin contratar_","Precio: "+formatMoney(WORKERS[card.kind].cost,ctx)];
-        return {...card,body:frame(card.title.toUpperCase(),lines),buttonId:prefix+"worker "+(upgrading?"mejorar":"info")+" "+card.kind,buttonLabel:"Ver"};
+        const k=card.kind,w=state.roster[k],def=WORKERS[k];
+        const lines:string[]=[roles[k],""];
+        if(!w){
+          const initial=newWorker(k,now);
+          lines.push("🔒 Sin contratar","💳 Precio: "+formatMoney(def.cost,ctx),"","Recompensa inicial: "+rewardText(k,initial,ctx),"⏱ Ciclo: "+remaining(interval(k,initial)),prefix+"worker comprar "+k);
+        }else if(upgrading){
+          lines.push("⭐ Nivel: "+w.level+"/"+MAX_LEVEL,
+            w.level<MAX_LEVEL?"⬆ Siguiente nivel: "+formatMoney(levelCost(k,w),ctx):"⬆ Nivel máximo","","*Mejoras actuales*");
+          for(const u of UPGRADES){
+            const label=u==="velocidad"?"⚡ Velocidad":u==="produccion"?"💰 Producción":"🛡️ Seguridad";
+            lines.push(label+": "+w[u]+"/5 · "+(w[u]<5?formatMoney(upgradeCost(k,w,u),ctx):"Máximo"));
+          }
+          lines.push("","Recompensa: "+rewardText(k,w,ctx),"⏱ Ciclo: "+remaining(interval(k,w)));
+        }else{
+          lines.push("✅ Contratado · Nv. "+w.level+"/"+MAX_LEVEL,"",
+            "⚡ Velocidad: "+w.velocidad+"/5","💰 Producción: "+w.produccion+"/5","🛡️ Seguridad: "+w.seguridad+"/5","",
+            "Recompensa: "+rewardText(k,w,ctx),"⏱ Ciclo: "+remaining(interval(k,w)),"⏳ Próximo pago: "+remaining(w.next-now));
+        }
+        return {...card,body:frame(card.title.toUpperCase(),lines),buttonId:prefix+"worker "+(upgrading?"mejorar":"info")+" "+k,buttonLabel:"Ver"};
       });
-      await sendWorkerCarousel(ctx,upgrading?"Selecciona un trabajador para ver sus mejoras.":"Selecciona un trabajador para ver su ficha.",slides);
+      await sendWorkerCarousel(ctx,upgrading?"Desliza para comparar mejoras. Pulsa Ver para abrir la ficha completa.":"Desliza para consultar tus trabajadores. Pulsa Ver para abrir la ficha completa.",slides);
       return;
     }catch(error){
       console.error("[worker] No fue posible completar la operación:",error);
