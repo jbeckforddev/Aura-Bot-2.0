@@ -8,6 +8,7 @@ import {
 	drawRandomCharacter,
 	drawRandomImage,
 	getGachaCharacters,
+  gachaImageAllowed,
 } from "../../core/gachaRuntime.ts";
 
 const RARITY_TRANSLATIONS: Record<string, TranslationKey> = {
@@ -25,7 +26,7 @@ export default {
 	description: t("gacha_rw_description"),
 	groupOnly: true,
 
-	async run(ctx: CommandContext) {
+	async run(ctx: CommandContext, commitDraw?: (messageId:string,characterId:string,imageId:number)=>boolean) {
 		const claimedCards = getGachaClaimedCards(ctx.from);
 		const claimedImages = new Map<string, Set<number>>();
 		const legacyClaimedCharacters = new Set<string>();
@@ -48,14 +49,14 @@ export default {
 			return images.length > 0 ? [{ ...character, images }] : [];
 		});
 		if (availableCharacters.length === 0) {
-			return ctx.reply(t("gacha_no_unclaimed_cards"));
+			await ctx.reply(t("gacha_no_unclaimed_cards")); return false;
 		}
 
 		let character;
 		try {
 			character = drawRandomCharacter(availableCharacters);
 		} catch {
-			return ctx.reply(t("gacha_catalog_unavailable"));
+			await ctx.reply(t("gacha_catalog_unavailable")); return false;
 		}
 
 		const image = drawRandomImage(character);
@@ -80,20 +81,24 @@ export default {
 				: []),
 			`┃ ✦ ${t("gacha_value_label")}: ${currentValue}`,
 			`┃ ✦ ${t("gacha_status_label")}: ${t("gacha_status_free")}`,
+      ...(character.name === "Sakura Miku" ? ["┃ Art by KEI © Crypton Future Media, INC. www.piapro.net"] : []),
 			`╰━━━━━━━━━━━━⬣`,
 		].join("\n");
 
 		const sentMessage = await sendMessageWithRateLimit(
       ctx.sock, ctx.from,
-      { image: { url: image.url }, caption },
+      gachaImageAllowed(character.id) ? { image: { url: image.url }, caption } : { text: caption+"\nImagen oficial: https://piapro.net/intl/en_character.html" },
       { quoted: ctx.msg as import("baileys").WAMessage });
 
 		const messageId = sentMessage?.key?.id;
 		if (!messageId) {
-			return ctx.reply(t("gacha_rw_save_failed"));
+			await ctx.reply(t("gacha_rw_save_failed")); return false;
 		}
 
-		saveGachaDraw(ctx.from, messageId, ctx.sender, character.id, image.id);
+		if(commitDraw) {
+      if(!commitDraw(messageId,character.id,image.id)) {await ctx.reply("Exploración interrumpida; esta carta no se puede reclamar.");return false;}
+    } else saveGachaDraw(ctx.from, messageId, ctx.sender, character.id, image.id);
+    return true;
 	},
 };
 

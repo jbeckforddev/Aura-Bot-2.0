@@ -88,7 +88,7 @@ function loadCharacters(): GachaCharacter[] {
         rarity: normalizeRarity(character.rarity),
         type: String(character.type || "Sin tipo"),
         source:
-          typeof character.source === "string" ? character.source.trim() : "",
+          typeof (character.source ?? character.sourge) === "string" ? String(character.source ?? character.sourge).trim() : "",
         value: Number.isFinite(Number(character.value))
           ? Number(character.value)
           : 0,
@@ -109,6 +109,9 @@ export function getGachaCatalogStats() {
   return { characters: CHARACTERS.length, series: series.size };
 }
 
+export function gachaImageAllowed(characterId:string):boolean {
+  return characterId !== "Sakura Miku" || process.env.AURA_SAKURA_MIKU_IMAGE_AUTHORIZED === "1";
+}
 export function getGachaCharacters(): GachaCharacter[] {
   return CHARACTERS;
 }
