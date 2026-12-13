@@ -4,7 +4,7 @@ import { runGachaAction } from "../../core/gachaActions.ts";
 export default {
   name: ["wimage","charimage","cimage","vw","viewwaifu","verwaifu","viewcharacter"],
   category: "gacha",
-  description: "Muestra la imagen de un personaje o variante.",
+  description: "Muestra variantes en carrusel o una ficha individual por ID.",
   groupOnly: true,
   async run(ctx: CommandContext) {
     return runGachaAction(ctx, "wimage");

@@ -1,0 +1,3 @@
+# Sakura Miku artwork
+
+IDs 171–180: one official reference and nine distinct Piapro illustrations. Each variant retains artist and source page; these works are for noncommercial use, subject to the individual artist terms and Crypton character guidelines. See https://piapro.net/intl/en_for_creators.html and https://piapro.jp/license/character_guideline. Verify additional permissions for commercial deployment. Set AURA_SAKURA_MIKU_IMAGE_AUTHORIZED=0 to disable Sakura Miku media if required. The links point to published Piapro previews, not full-resolution originals. No changes to existing ownership IDs or rarity weights.

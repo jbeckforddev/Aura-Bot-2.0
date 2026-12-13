@@ -1,3 +1,4 @@
+import { saveMedia } from "../../core/mediaFile.ts";
 import type { CommandContext } from "../../types/index.d.ts";
 import type { WAMessage } from "baileys";
 import undici from "undici";
@@ -156,7 +157,7 @@ async function obtenerAudio(
   };
 }
 
-async function descargarBuffer(url: string): Promise<Buffer> {
+async function descargarArchivo(url: string) {
   const downloadUrl = new URL(url);
   if (downloadUrl.protocol !== "https:") {
     throw new Error("El enlace de descarga no es seguro.");
@@ -169,12 +170,14 @@ async function descargarBuffer(url: string): Promise<Buffer> {
       Referer: `${FRAME_ORIGIN}/`,
       Accept: "*/*",
     },
-    signal: AbortSignal.timeout(10 * 60_000),
+    signal: AbortSignal.timeout(4 * 60_000),
   });
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
     throw new Error(`La descarga respondió ${response.status}`);
   }
-  return Buffer.from(await response.arrayBuffer());
+  if (!response.body) throw new Error("La descarga está vacía.");
+  return saveMedia(response.body);
 }
 
 async function buscarYouTube(
@@ -274,6 +277,7 @@ export default {
     }
 
     await react("🎞️");
+    let file: Awaited<ReturnType<typeof descargarArchivo>> | undefined;
     try {
       const directVideoId = query.match(YOUTUBE_ID)?.[1];
       let audioPromise = directVideoId
@@ -298,11 +302,11 @@ export default {
       audioPromise ??= obtenerAudio(videoId);
       const likes = await getVideoLikes(videoId);
       const video = await audioPromise;
-      const buffer = await descargarBuffer(video.url);
+      file = await descargarArchivo(video.url);
       const { cost } = prepareDownloadChargeBySize(
         ctx,
         "document",
-        buffer.length,
+        file.size,
       );
       const fileName = `${cleanFileName(
         title !== t("template_no_title_44ba2cb7")
@@ -350,7 +354,7 @@ export default {
       await sock.sendMessage(
         from,
         {
-          document: buffer,
+          document: file.media,
           mimetype: "video/mp4",
           fileName,
         },
@@ -373,6 +377,8 @@ export default {
               : "No se pudo descargar el audio.",
         }),
       });
+    } finally {
+      await file?.dispose();
     }
   },
 };

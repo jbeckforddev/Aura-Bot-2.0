@@ -1,4 +1,4 @@
-import { db } from "../database/AuraDB.ts";
+import { db, getAuraLevel } from "../database/AuraDB.ts";
 import {
   formatMoney as formatNumberMoney,
   formatDuration,
@@ -12,6 +12,7 @@ import type {
 } from "../types/index.d.ts";
 
 export type { EconomyUser, CooldownRows };
+export { getAuraLevel };
 
 const DEFAULT_ECONOMY_USER: EconomyUser = {
   bolsillo: 100000,
@@ -54,38 +55,28 @@ function parseJidAndDefaults(
   return { userJid: arg1, defaults: (arg2 as Partial<EconomyUser>) || {} };
 }
 
-export function getEconomyUser(
-  arg1: string,
-  arg2?: string | Partial<EconomyUser>,
-  arg3?: Partial<EconomyUser>,
-): EconomyUser {
-  const { userJid, defaults } = parseJidAndDefaults(arg1, arg2, arg3);
-  const dbUser = db.getUser(userJid);
-  const userData = (dbUser.data || {}) as Record<string, unknown>;
+// Los rankings leen solo saldo y datos heredados, sin hidratar el perfil completo.
+export function readBalance(
+  dbUser: Record<string, unknown>,
+  userData: Record<string, unknown>,
+  defaults: Partial<EconomyUser> = {},
+) {
   const economyData = (userData.economy || {}) as Record<string, unknown>;
-
-  const merged: EconomyUser = {
-    ...DEFAULT_ECONOMY_USER,
-    ...defaults,
-    ...userData,
-    ...economyData,
-  };
-
   const savedCoins =
     economyData.bolsillo ??
     economyData.coins ??
     userData.bolsillo ??
     userData.coins ??
-    (dbUser as Record<string, unknown>).coins ??
-    (dbUser as Record<string, unknown>).bolsillo;
+    dbUser.coins ??
+    dbUser.bolsillo;
 
   const savedBank =
     economyData.banco ??
     economyData.bank ??
     userData.banco ??
     userData.bank ??
-    (dbUser as Record<string, unknown>).bank ??
-    (dbUser as Record<string, unknown>).banco;
+    dbUser.bank ??
+    dbUser.banco;
 
   const rawCoins = Number(
     savedCoins !== undefined && savedCoins !== null
@@ -106,6 +97,28 @@ export function getEconomyUser(
           ? defaults.bank
           : (DEFAULT_ECONOMY_USER.banco ?? 10000),
   );
+
+  return { rawCoins, rawBank };
+}
+
+export function getEconomyUser(
+  arg1: string,
+  arg2?: string | Partial<EconomyUser>,
+  arg3?: Partial<EconomyUser>,
+): EconomyUser {
+  const { userJid, defaults } = parseJidAndDefaults(arg1, arg2, arg3);
+  const dbUser = db.getUser(userJid);
+  const userData = (dbUser.data || {}) as Record<string, unknown>;
+  const economyData = (userData.economy || {}) as Record<string, unknown>;
+
+  const merged: EconomyUser = {
+    ...DEFAULT_ECONOMY_USER,
+    ...defaults,
+    ...userData,
+    ...economyData,
+  };
+
+  const { rawCoins, rawBank } = readBalance(dbUser, userData, defaults);
 
   // Aura is maintained by addAura in the profile; never resurrect a stale nested copy.
   const currentAura = userData.aura ?? (dbUser as Record<string, unknown>).aura;
@@ -166,7 +179,7 @@ export function setEconomyUser(
     bank: finalBank,
   };
 
-  const nextData = {
+  const nextData: Record<string, unknown> = {
     ...userData,
     economy: nextEconomy,
     bolsillo: finalCoins,
@@ -174,6 +187,10 @@ export function setEconomyUser(
     banco: finalBank,
     bank: finalBank,
   };
+
+  delete nextData.aura;
+  delete nextData.auraXp;
+  delete nextData.level;
 
   db.setUser(userJid, {
     ...nextData,
@@ -220,11 +237,6 @@ export function addBolsillo(groupJid: string, userJid: string, amount: number) {
   const current = Number(user.bolsillo ?? user.coins ?? 0);
   const next = current + amount;
   setEconomyUser(groupJid, userJid, { bolsillo: next, coins: next });
-}
-
-export function getAuraLevel(points: number): number {
-  const aura = Math.max(0, Number(points) || 0);
-  return Math.max(1, Math.ceil(aura / 100));
 }
 
 export function getBolsillo(groupJid: string, userJid?: string): number {

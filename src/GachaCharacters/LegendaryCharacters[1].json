@@ -6,46 +6,16 @@
     "sourge": "Gotoubun no Hanayome",
     "value": 8000,
     "img": [
-      {
-        "id": 11,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/1.jpg"
-      },
-      {
-        "id": 12,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/2.jpg"
-      },
-      {
-        "id": 13,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/3.webp"
-      },
-      {
-        "id": 14,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/4.png"
-      },
-      {
-        "id": 15,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/5.jpg"
-      },
-      {
-        "id": 16,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/6.jpeg"
-      },
-      {
-        "id": 17,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/7.jpeg"
-      },
-      {
-        "id": 18,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/8.jpg"
-      },
-      {
-        "id": 19,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/9.jpg"
-      },
-      {
-        "id": 20,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/10.webp"
-      }
+      {"id": 11, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/1.jpg"},
+      {"id": 12, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/2.jpg"},
+      {"id": 13, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/3.webp"},
+      {"id": 14, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/4.png"},
+      {"id": 15, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/5.jpg"},
+      {"id": 16, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/6.jpeg"},
+      {"id": 17, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/7.jpeg"},
+      {"id": 18, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/8.jpg"},
+      {"id": 19, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/9.jpg"},
+      {"id": 20, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Nino%20Nakano/Nino%20Nakano/10.webp"}
     ]
   },
   "Izuku Midoriya": {
@@ -54,96 +24,36 @@
     "type": "Balance",
     "sourge": "My Hero Academia",
     "value": 8000,
-    "img": [
-      {
-        "id": 131,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/1.jpg"
-      },
-      {
-        "id": 132,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/2.jpeg"
-      },
-      {
-        "id": 133,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/3.jpeg"
-      },
-      {
-        "id": 134,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/4.jpeg"
-      },
-      {
-        "id": 135,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/5.jpg"
-      },
-      {
-        "id": 136,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/6.jpg"
-      },
-      {
-        "id": 137,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/6.jpg"
-      },
-      {
-        "id": 138,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/8.jpg"
-      },
-      {
-        "id": 139,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/9.jpg"
-      },
-      {
-        "id": 140,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/10.webp"
-      }
+    "img":[
+      {"id": 131, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/1.jpg"},
+      {"id": 132, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/2.jpeg"},
+      {"id": 133, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/3.jpeg"},
+      {"id": 134, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/4.jpeg"},
+      {"id": 135, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/5.jpg"},
+      {"id": 136, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/6.jpg"},
+      {"id": 137, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/6.jpg"},
+      {"id": 138, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/8.jpg"},
+      {"id": 139, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/9.jpg"},
+      {"id": 140, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/Izuku%20Mirodiya/Izuku%20Mirodiya/10.webp"}
     ]
   },
-  "All Might": {
+    "All Might": {
     "name": "All Might",
     "rarity": "Legendary",
     "type": "Defensor",
     "sourge": "My Hero Academia",
     "value": 8000,
-    "img": [
-      {
-        "id": 141,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/1.webp"
-      },
-      {
-        "id": 142,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/2.jpeg"
-      },
-      {
-        "id": 143,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/3.jpeg"
-      },
-      {
-        "id": 144,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/4.jpeg"
-      },
-      {
-        "id": 145,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/5.jpeg"
-      },
-      {
-        "id": 146,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/6.webp"
-      },
-      {
-        "id": 147,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/7.jpg"
-      },
-      {
-        "id": 148,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/8.jpeg"
-      },
-      {
-        "id": 149,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/9.jpeg"
-      },
-      {
-        "id": 150,
-        "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/10.jpeg"
-      }
+    "img":[
+      {"id": 141, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/1.webp"},
+      {"id": 142, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/2.jpeg"},
+      {"id": 143, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/3.jpeg"},
+      {"id": 144, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/4.jpeg"},
+      {"id": 145, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/5.jpeg"},
+      {"id": 146, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/6.webp"},
+      {"id": 147, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/7.jpg"},
+      {"id": 148, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/8.jpeg"},
+      {"id": 149, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/9.jpeg"},
+      {"id": 150, "url": "https://ik.imagekit.io/Aurareedimages/Gacha%20Images/All%20Might/All%20Might/10.jpeg"}
     ]
   },
   "Sakura Miku": {
@@ -155,7 +65,63 @@
     "img": [
       {
         "id": 171,
-        "url": "https://piapro.net/intl/images/official_cos_sakuramiku.jpg"
+        "url": "https://piapro.net/intl/images/official_cos_sakuramiku.jpg",
+        "artist": "Crypton Future Media",
+        "artSource": "https://piapro.net/intl/en_character.html"
+      },
+      {
+        "id": 172,
+        "url": "https://cdn.piapro.jp/thumb_i/79/790rghn23kvlnakd_20260410100453_0860_0600.jpg",
+        "artist": "青花らう",
+        "artSource": "https://piapro.jp/t/N-Zt"
+      },
+      {
+        "id": 173,
+        "url": "https://cdn.piapro.jp/thumb_i/cs/cs5ipfzrgeumltkw_20260426120926_0860_0600.jpg",
+        "artist": "アオほし",
+        "artSource": "https://piapro.jp/t/Ly_z"
+      },
+      {
+        "id": 174,
+        "url": "https://cdn.piapro.jp/thumb_i/cc/ccwti9cnybon2ji6_20220318201052_0860_0600.png",
+        "artist": "びんちょうまぐろ",
+        "artSource": "https://piapro.jp/t/whkV"
+      },
+      {
+        "id": 175,
+        "url": "https://cdn.piapro.jp/thumb_i/fa/faqybwdp6aqa0nej_20190528152612_0860_0600.png",
+        "artist": "るり",
+        "artSource": "https://piapro.jp/t/bAYN"
+      },
+      {
+        "id": 176,
+        "url": "https://cdn.piapro.jp/thumb_i/ew/ew7w5xh5zyau0gdn_20160327125511_0860_0600.png",
+        "artist": "ひやしとまと",
+        "artSource": "https://piapro.jp/t/1EGr"
+      },
+      {
+        "id": 177,
+        "url": "https://cdn.piapro.jp/thumb_i/qq/qqn0u6j2ovkn69e5_20250413174829_0860_0600.jpg",
+        "artist": "pepeami",
+        "artSource": "https://piapro.jp/t/26Zc"
+      },
+      {
+        "id": 178,
+        "url": "https://cdn.piapro.jp/thumb_i/qv/qvrc0268mx1zljs9_20190326213755_0860_0600.jpg",
+        "artist": "りこまる",
+        "artSource": "https://piapro.jp/t/Rpao"
+      },
+      {
+        "id": 179,
+        "url": "https://cdn.piapro.jp/thumb_i/em/emw8msnbhe3k2ts4_20220429230757_0860_0600.png",
+        "artist": "Darkle",
+        "artSource": "https://piapro.jp/t/fCBI"
+      },
+      {
+        "id": 180,
+        "url": "https://cdn.piapro.jp/thumb_i/ck/ckh2i9fvi0sc6vob_20220313142726_0860_0600.png",
+        "artist": "渡瀬しぃの",
+        "artSource": "https://piapro.jp/t/h_NO"
       }
     ]
   }

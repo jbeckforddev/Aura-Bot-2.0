@@ -82,7 +82,7 @@ export default {
 			`┃ ✦ ${t("gacha_value_label")}: ${currentValue}`,
 			`┃ ✦ ${t("gacha_status_label")}: ${t("gacha_status_free")}`,
       ...(passesRemaining===undefined?[]:[`┃ 🎟️ Pase Gacha utilizado · Restantes: ${passesRemaining}`]),
-      ...(character.name === "Sakura Miku" ? ["┃ Art by KEI © Crypton Future Media, INC. www.piapro.net"] : []),
+      ...(image.artist ? ["┃ Arte: "+image.artist, "┃ "+(image.artSource||"")] : []),
 			`╰━━━━━━━━━━━━⬣`,
 		].join("\n");
 

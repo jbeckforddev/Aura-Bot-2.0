@@ -10,7 +10,7 @@ interface GachaCharacter {
   type: string;
   source?: string;
   value: number;
-  img: Array<{ id: number; url: string }>;
+  img: Array<{ id: number; url: string; artist?: string; artSource?: string; rarity?: string; type?: string; source?: string; sourge?: string; value?: number }>;
 }
 export const GachaCharacters: Record<string, GachaCharacter> = {
   ...epicCharacters,

@@ -77,6 +77,20 @@ function rankFile(filePath: string): string {
   return path.basename(filePath) === "interacciónSFW.ts" ? "\0" : filePath;
 }
 
+function selectReplyPlugins(registry: Map<string, CommandPlugin>) {
+  const handlers = new Set<CommandPlugin>();
+  for (const plugin of registry.values()) {
+    if (typeof plugin?.handleReply === "function") handlers.add(plugin);
+  }
+  return [...handlers];
+}
+
+let replyPlugins: CommandPlugin[] = [];
+
+export function getReplyPlugins(registry: Map<string, CommandPlugin>) {
+  return registry === plugins ? replyPlugins : selectReplyPlugins(registry);
+}
+
 function rebuildRegistry(): void {
   plugins.clear();
   const aliases = new Map<string, string>();
@@ -107,6 +121,7 @@ function rebuildRegistry(): void {
       aliases.set(alias, filePath);
     }
   }
+  replyPlugins = selectReplyPlugins(plugins);
 }
 
 export async function loadPlugins(): Promise<void> {

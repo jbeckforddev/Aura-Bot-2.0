@@ -1,12 +1,13 @@
-import type { proto, AnyMessageContent, WAMessage } from "baileys";
+import type { AnyMessageContent, WAMessage } from "baileys";
 import {
+  proto,
   areJidsSameUser,
   downloadMediaMessage,
   normalizeMessageContent,
 } from "baileys";
 import { setDefaultResultOrder } from "node:dns";
-import { createHash } from "node:crypto";
-import { LRUCache } from "lru-cache";
+import { createHash, randomBytes } from "node:crypto";
+import { parseChannelTarget, publishChannelStatus, inspectChannelStatus } from "../../core/channelStatus.mjs";
 import type { CommandContext } from "../../types/commands.d.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { t } from "../../src/langs/index.ts";
@@ -15,20 +16,20 @@ import { CONVERT_AUDIO_TO_OGG } from "../../utils/converter.ts";
 const DEFAULT_STATUS_BACKGROUND = "#ff0000";
 
 const COLOR_PALETTE: Record<string, string> = {
-  rojo: "#F44336",
-  red: "#F44336",
-  azul: "#2196F3",
-  blue: "#2196F3",
+  rojo: "#ff0000",
+  red: "#ff0000",
+  azul: "#0000ff",
+  blue: "#0000ff",
   azuloscuro: "#0D47A1",
   darkblue: "#0D47A1",
   celeste: "#03A9F4",
   sky: "#03A9F4",
-  cian: "#00BCD4",
-  cyan: "#00BCD4",
+  cian: "#00ffff",
+  cyan: "#00ffff",
   turquesa: "#009688",
   teal: "#009688",
-  verde: "#25D366",
-  green: "#25D366",
+  verde: "#00ff00",
+  green: "#00ff00",
   verdeoscuro: "#1B5E20",
   darkgreen: "#1B5E20",
   lima: "#8BC34A",
@@ -49,8 +50,8 @@ const COLOR_PALETTE: Record<string, string> = {
   coral: "#FF7043",
   naranja: "#FF5722",
   orange: "#FF5722",
-  amarillo: "#FFC107",
-  yellow: "#FFC107",
+  amarillo: "#ffff00",
+  yellow: "#ffff00",
   dorado: "#FFB300",
   gold: "#FFB300",
   vino: "#880E4F",
@@ -62,28 +63,28 @@ const COLOR_PALETTE: Record<string, string> = {
   gray: "#607D8B",
   plata: "#9E9E9E",
   silver: "#9E9E9E",
-  negro: "#212121",
-  black: "#212121",
+  negro: "#000000",
+  black: "#000000",
   blanco: "#FFFFFF",
   white: "#FFFFFF",
   neon: "#00E676",
 };
 
 const RANDOM_COLORS = [
-  "#F44336",
+  "#FF0000",
   "#E91E63",
   "#9C27B0",
   "#673AB7",
   "#3F51B5",
-  "#2196F3",
-  "#00BCD4",
+  "#0000ff",
+  "#00ffff",
   "#009688",
-  "#25D366",
+  "#00ff00",
   "#FF9800",
   "#FF5722",
   "#795548",
   "#607D8B",
-  "#212121",
+  "#000000",
 ];
 
 const GROUP_STATUS_MEDIA = [
@@ -210,7 +211,6 @@ function extractContextInfo(message: proto.IMessage | null | undefined) {
     message.extendedTextMessage?.contextInfo ||
     message.imageMessage?.contextInfo ||
     message.videoMessage?.contextInfo ||
-    message.ptvMessage?.contextInfo ||
     message.documentMessage?.contextInfo ||
     message.audioMessage?.contextInfo ||
     message.stickerMessage?.contextInfo ||
@@ -242,220 +242,41 @@ async function downloadAudioForStatus(
     "buffer",
     {},
     {
-      logger: console as unknown as Parameters<
-        typeof downloadMediaMessage
-      >[3]["logger"],
-      reuploadRequest: sock.updateMediaMessage as (
-        mediaMessage: WAMessage,
-      ) => Promise<WAMessage>,
+      logger: sock.logger,
+      reuploadRequest: (mediaMessage) => sock.updateMediaMessage(mediaMessage),
     },
   );
 }
 
-
-/** Channels carry normal newsletter publications, never groupStatus wrappers. */
-const CHANNEL_STATUS_ALIASES = new Set(["swgc", "gstatus", "statusgrupo"]);
-const channelStatusSeen = new LRUCache<string, true>({ max: 5000, ttl: 10 * 60 * 1000 });
-const CHANNEL_MEDIA_LIMIT = 64 * 1024 * 1024;
-
-function channelCommand(body: string, prefixes: readonly string[]) {
-  const prefix = [...new Set(prefixes.filter(Boolean))]
-    .sort((a, b) => b.length - a.length)
-    .find((p) => body.startsWith(p));
-  if (!prefix) return null;
-  const rest = body.slice(prefix.length).trimStart();
-  const name = rest.split(/\s+/)[0]?.toLowerCase();
-  if (!CHANNEL_STATUS_ALIASES.has(name)) return null;
-  return { name, text: rest.slice(name.length).trim() };
-}
-
-function channelBody(message: proto.IMessage | null | undefined): string {
-  return message?.conversation || message?.extendedTextMessage?.text ||
-    message?.imageMessage?.caption || message?.videoMessage?.caption ||
-    message?.documentMessage?.caption || message?.ptvMessage?.caption || "";
-}
-
-function channelCaption(text: string): string {
-  // A newsletter has no native status background. Consume explicit color
-  // syntax, but preserve ordinary text containing a vertical bar.
-  if (/^(?:-c|--color)\s/i.test(text) ||
-      (text.includes("|") && resolveColorToken(text.split("|")[0]))) {
-    return parseStatusInput(text, false).text;
-  }
-  return text;
-}
-
-async function downloadChannelMedia(
-  source: WAMessage,
-  media: { mediaKey?: Uint8Array | null; url?: string | null; directPath?: string | null; fileSha256?: Uint8Array | string | null },
-): Promise<Buffer> {
-  // Newsletter uploads are raw media and do not always include a media key.
-  if (media.mediaKey?.length) {
-    const stream = await downloadMediaMessage(source, "stream", {});
-    const chunks: Buffer[] = [];
-    let total = 0;
-    try {
-      for await (const chunk of stream) {
-        const data = Buffer.from(chunk);
-        total += data.length;
-        if (total > CHANNEL_MEDIA_LIMIT) throw new Error("Medio superior a 64 MiB.");
-        chunks.push(data);
-      }
-    } finally {
-      stream.destroy();
-    }
-    if (!total) throw new Error("Medio vacío.");
-    return Buffer.concat(chunks);
-  }
-  const url = media.directPath?.startsWith("/") && !media.directPath.startsWith("//")
-    ? new URL(media.directPath, "https://mmg.whatsapp.net")
-    : media.url ? new URL(media.url) : null;
-  if (!url || url.protocol !== "https:" || url.username || url.password ||
-      url.port || !(url.hostname === "whatsapp.net" || url.hostname.endsWith(".whatsapp.net"))) {
-    throw new Error("URL de medio del canal no válida.");
-  }
-  const response = await fetch(url, {
-    redirect: "error",
-    signal: AbortSignal.timeout(60_000),
-    headers: { Origin: "https://web.whatsapp.com" },
-  });
-  if (!response.ok || !response.body) throw new Error("No se pudo descargar el medio del canal.");
-  if (Number(response.headers.get("content-length")) > CHANNEL_MEDIA_LIMIT) {
-    await response.body.cancel();
-    throw new Error("Medio superior a 64 MiB.");
-  }
-  const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > CHANNEL_MEDIA_LIMIT) throw new Error("Medio superior a 64 MiB.");
-      chunks.push(Buffer.from(value));
-    }
-  } finally {
-    await reader.cancel().catch(() => {});
-    reader.releaseLock();
-  }
-  const data = Buffer.concat(chunks);
-  if (!data.length) throw new Error("Medio vacío.");
-  if (media.fileSha256?.length &&
-      !createHash("sha256").update(data).digest().equals((typeof media.fileSha256 === "string" ? Buffer.from(media.fileSha256, "base64") : Buffer.from(media.fileSha256)))) {
-    throw new Error("El hash del medio del canal no coincide.");
-  }
-  return data;
-}
-
-async function publishChannelStatus(
-  sock: CommandContext["sock"],
-  msg: proto.IWebMessageInfo,
-  jid: string,
-  input: string,
-  prefixes: readonly string[],
-) {
-  const current = normalizeMessageContent(msg.message);
-  const directType = GROUP_STATUS_MEDIA.find((type) => current?.[type]);
-  const quotedCtx = extractContextInfo(current);
-  const quoted = normalizeMessageContent(quotedCtx?.quotedMessage);
-  const selected = directType ? current : quoted;
-  const type = directType || GROUP_STATUS_MEDIA.find((key) => selected?.[key]);
-  const explicitText = channelCaption(input);
-  const text = explicitText || (!directType && selected ? channelBody(selected) : "");
-  // Do not publish commands that could trigger a recursive newsletter echo.
-  if (channelCommand(text, prefixes)) throw new Error("No se permite republicar otro comando gstatus.");
-  let content: AnyMessageContent;
-  if (type && selected) {
-    const media = selected[type]!;
-    if (!directType && !quotedCtx?.stanzaId) throw new Error("Medio citado sin identificador.");
-    const source = {
-      ...(directType ? msg : { key: {
-        remoteJid: quotedCtx?.remoteJid || jid,
-        id: quotedCtx?.stanzaId,
-        participant: quotedCtx?.participant,
-        fromMe: isParticipantSelf(quotedCtx?.participant, sock),
-      } }),
-      message: type === "ptvMessage" ? { videoMessage: selected.ptvMessage } : selected,
-    } as WAMessage;
-    const data = await downloadChannelMedia(source, media);
-    const mime = media.mimetype || undefined;
-    if (type === "imageMessage") content = { image: data, caption: text };
-    else if (type === "videoMessage" || type === "ptvMessage") content = { video: data, caption: text, mimetype: mime || "video/mp4" };
-    else if (type === "audioMessage" || (type === "documentMessage" && mime?.startsWith("audio/"))) {
-      content = { audio: await CONVERT_AUDIO_TO_OGG(data), mimetype: "audio/ogg; codecs=opus", ptt: false };
-    } else if (type === "stickerMessage") content = { sticker: data };
-    else content = { document: data, mimetype: mime || "application/octet-stream", fileName: selected.documentMessage?.fileName || "archivo", caption: text };
-  } else {
-    if (!text) throw new Error("Escribe un texto o adjunta una imagen, video o medio.");
-    content = { text };
-  }
-  // The SDK uses raw newsletter uploads and plaintext relay for @newsletter.
-  // No groupStatus, no forwarding of encrypted group-media references.
-  const sent = await sock.sendMessage(jid, content);
-  if (!sent) throw new Error("Baileys no devolvió la publicación.");
-  return sent;
-}
-
-/** Restricted channel-only dispatch; no channel JID is ever treated as a user. */
-export async function handleChannelStatus(
-  sock: CommandContext["sock"],
-  msg: proto.IWebMessageInfo,
-  prefixes: readonly string[],
-  enabled: (name: string) => boolean = () => true,
-): Promise<void> {
-  const jid = msg.key?.remoteJid;
-  if (!jid?.endsWith("@newsletter") || !msg.key?.id) return;
-  const timestamp = Number(msg.messageTimestamp || 0);
-  const now = Math.floor(Date.now() / 1000);
-  if (!Number.isFinite(timestamp) || timestamp < now - 120 || timestamp > now + 30) return;
-  const body = channelBody(normalizeMessageContent(msg.message));
-  const command = channelCommand(body, prefixes);
-  if (!command || !enabled(command.name)) return;
-  const key = `${jid}:${msg.key.id}`;
-  const serverId = (msg.key as { server_id?: string | number }).server_id;
-  const serverKey = serverId ? `${jid}:${serverId}` : key;
-  if (channelStatusSeen.has(key) || channelStatusSeen.has(serverKey)) return;
-  try {
-    // Newsletter author IDs can be absent. Only channel admins can post,
-    // and this socket must itself have ADMIN/OWNER membership.
-    const meta = await sock.newsletterMetadata("jid", jid) as unknown as {
-      viewer_metadata?: { role?: string };
-      thread_metadata?: { viewer_metadata?: { role?: string } };
-      role?: string;
-    } | null;
-    const role = String(meta?.viewer_metadata?.role ||
-      meta?.thread_metadata?.viewer_metadata?.role || meta?.role || "").toUpperCase();
-    if (role !== "ADMIN" && role !== "OWNER") return;
-    // Claim after the permission check so a follower socket cannot block an admin.
-    if (channelStatusSeen.has(key) || channelStatusSeen.has(serverKey)) return;
-    channelStatusSeen.set(key, true);
-    channelStatusSeen.set(serverKey, true);
-    await publishChannelStatus(sock, msg, jid, command.text, prefixes);
-    // No public success message; SDK return alone is not a server ACK.
-  } catch (error) {
-    console.error("[gstatus:channel]", jid, error);
-  }
-}
-
 export default {
   name: ["swgc", "gstatus", "statusgrupo"],
-  description: "Publica un estado de grupo o una actualización en el canal actual.",
+  description: "Publica estados temporales de grupo o canal de WhatsApp.",
+  usage: "gstatus <texto> | gstatus --channel <enlace o ID> [texto]",
   category: "group",
   adminOnly: false,
-  groupOnly: true,
+  groupOnly: false,
   async run(ctx: CommandContext) {
     const { sock, from, msg, args } = ctx;
     const remoteJid = from;
-
-    await sock.sendMessage(remoteJid, {
-      react: { text: "⏳", key: msg.key },
-    });
 
     const joinSeparator = t("cmd_text_b858cb28") || " ";
     const inputContent = args.join(joinSeparator).trim();
 
     try {
+      const channel = parseChannelTarget(args.join(" "), remoteJid);
+      if (!channel && !remoteJid.endsWith("@g.us")) {
+        return await ctx.reply({
+          text: "Usa gstatus en un grupo o indica --channel <enlace o ID @newsletter> [texto].",
+        });
+      }
+      // Channel delivery must not depend on whether a reaction is supported.
+      if (channel) {
+        await ctx.react("⏳").catch(() => undefined);
+      } else {
+        await sock.sendMessage(remoteJid, {
+          react: { text: "⏳", key: msg.key },
+        });
+      }
       const currentMessage = normalizeMessageContent(msg.message);
       const directMediaType = GROUP_STATUS_MEDIA.find(
         (type) => currentMessage?.[type],
@@ -466,6 +287,43 @@ export default {
       const quotedMediaType = GROUP_STATUS_MEDIA.find(
         (type) => quotedMsg?.[type],
       );
+
+      if (channel) {
+        const channelDeps = {
+            download: (source: WAMessage) =>
+              downloadMediaMessage(source, "buffer", {}, {
+                logger: sock.logger,
+                reuploadRequest: (mediaMessage) => sock.updateMediaMessage(mediaMessage),
+              }),
+            convert: (buffer: Buffer) => CONVERT_AUDIO_TO_OGG(buffer),
+            isSelf: (participant: string | null | undefined) =>
+              isParticipantSelf(participant, sock),
+            newId: () => "3EB0" + randomBytes(9).toString("hex").toUpperCase(),
+            hash: (buffer: Buffer) => createHash("sha256").update(buffer).digest(),
+            // Direct encoding preserves the newer numeric status attribution (9),
+            // which older Baileys fromObject enum converters may discard.
+            encode: (message: proto.IMessage) => proto.Message.encode(message).finish(),
+            fetch: globalThis.fetch,
+            timeout: (ms: number) => AbortSignal.timeout(ms),
+            parseUrl: (value: string) => new URL(value),
+            concat: (chunks: Uint8Array[]) => Buffer.concat(chunks),
+            decodeBase64: (value: string) => Buffer.from(value, "base64"),
+            encodeJson: (value: unknown) => Buffer.from(JSON.stringify(value), "utf8"),
+            decodeJson: (value: string | Uint8Array) => JSON.parse(typeof value === "string" ? value : Buffer.from(value).toString("utf8")),
+            sleep: (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)),
+        };
+        const check = channel.text.match(/^--(?:check|diagnostico)(?:\s+(\S+))?$/i);
+        if (check) {
+          const report = await inspectChannelStatus(ctx, channel, channelDeps, check[1]);
+          const capability = report.capability === "enabled" ? "Habilitado" : report.capability === "disabled" ? "No habilitado" : "No verificable";
+          return await ctx.reply({text: `╭〔 ${fytBold("DIAGNÓSTICO DE ESTADOS")} 〕⬣\n┃ • CHANNEL_STATUS_PRODUCER: ${capability}\n┃ • Estados consultados: ${report.count ?? "No verificable"}${check[1] ? `\n┃ • ID solicitado: ${report.found === true ? "Encontrado" : report.found === false ? "No encontrado" : "No verificable"}` : ""}\n╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`});
+        }
+        const status = await publishChannelStatus(ctx, channel, currentMessage, quotedMsg, quotedCtx, channelDeps);
+        await ctx.react("✅").catch(() => undefined);
+        return await ctx.reply({
+          text: `╭〔 ✅ ${fytBold("ESTADO DE CANAL PUBLICADO")} 〕⬣\n┃ • *Duración:* 24 h\n┃ • *Verificación:* Encontrado en el servidor\n┃ • *ID de estado:* \`${status.serverId}\`\n╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
+        });
+      }
 
       const hasTargetContext = Boolean(quotedMsg || directMediaType);
       const {
@@ -634,9 +492,7 @@ export default {
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       console.error("[gstatus]", error);
-      await sock.sendMessage(remoteJid, {
-        react: { text: "❌", key: msg.key },
-      });
+      await ctx.react("❌").catch(() => undefined);
 
       return await ctx.reply({
         text: t("cmd_value0_value1_value2_value3_81a9f89e", {

@@ -1,7 +1,6 @@
 import makeWASocket, {
   DisconnectReason,
   Browsers,
-  fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   useSQLiteAuthState,
   jidNormalizedUser,
@@ -23,6 +22,7 @@ import {
 } from "../handler.ts";
 import { getPlugins } from "../core/cmdLoader.ts";
 import { logInfo, operationLogger, pairingMenuLog } from "../core/logger.ts";
+import { trackCache } from "../core/diagnostics.ts";
 import { db } from "../database/AuraDB.ts";
 import { resolveBotType } from "../core/botType.ts";
 import {
@@ -38,12 +38,9 @@ import type {
 } from "../types/index";
 import { buildGroupWelcome } from "../core/groupWelcome.ts";
 
-
 export const logger = operationLogger.child({ component: "main-bot" });
 
 const MAX_MAIN_RECONNECT_ATTEMPTS = 10;
-const WA_WEB_VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const WA_WEB_VERSION_TIMEOUT_MS = 8000;
 const PAIRING_CODE_REQUEST_DELAY_MS = 3000;
 
 const reconnectTimers = new Map<string, NodeJS.Timeout>();
@@ -55,6 +52,7 @@ const mainMessagesCache = new LRUCache<string, proto.IMessage>({
   max: 1500,
   ttl: 15 * 60 * 1000,
 });
+trackCache("main.recentMessages", mainMessagesCache);
 
 function validSessionDbMtime(directory: string): number {
   try {
@@ -106,10 +104,8 @@ function resolveMainSessionDirectory(sessionName: string): string {
   return preferred;
 }
 
-let waWebVersionPromise: Promise<[number, number, number]> | undefined;
-let waWebVersionExpiresAt = 0;
-
 export const GroupCache = new LRUCache({ max: 1000, ttl: 5 * 60, ttlAutopurge: true });
+trackCache("main.groupCache", GroupCache);
 
 function formatDisconnectData(data: unknown): string {
   try {
@@ -178,37 +174,6 @@ async function removeSessionFolder(sessionName: string) {
     sessionName,
   );
   await rm(authFolder, { recursive: true, force: true }).catch(() => undefined);
-}
-
-function getWaWebVersion(): Promise<[number, number, number]> {
-  if (!waWebVersionPromise || Date.now() >= waWebVersionExpiresAt) {
-    waWebVersionExpiresAt = Date.now() + WA_WEB_VERSION_CACHE_TTL_MS;
-    let timeout: NodeJS.Timeout;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeout = setTimeout(
-        () =>
-          reject(
-            new Error(
-              `La consulta de versión de WhatsApp Web superó ${WA_WEB_VERSION_TIMEOUT_MS} ms.`,
-            ),
-          ),
-        WA_WEB_VERSION_TIMEOUT_MS,
-      );
-    });
-    waWebVersionPromise = Promise.race([
-      fetchLatestWaWebVersion().then(
-        ({ version }) => version as [number, number, number],
-      ),
-      timeoutPromise,
-    ])
-      .finally(() => clearTimeout(timeout))
-      .catch((error) => {
-        waWebVersionPromise = undefined;
-        waWebVersionExpiresAt = 0;
-        throw error;
-      });
-  }
-  return waWebVersionPromise;
 }
 
 function resetReconnectAttempts(sessionName: string) {
@@ -388,16 +353,6 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
 
   pairingMethod ??= "qr";
 
-  let version: [number, number, number] | undefined;
-  try {
-    version = await getWaWebVersion();
-  } catch {
-    logInfo(
-      "No se pudo obtener la versión de WhatsApp Web; usando la interna de Baileys.",
-      "warn",
-    );
-  }
-
   const signalKeyCache = createBoundedCacheStore(1500, 5 * 60 * 1000);
   const msgRetryCounterCache = createBoundedCacheStore(500, 3 * 60 * 1000);
   const userDevicesCache = createBoundedCacheStore(1500, 5 * 60 * 1000);
@@ -409,7 +364,6 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
   };
 
   const sock = makeWASocket({
-    version: version || [2, 3000, 1042466098],
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, logger, signalKeyCache),
@@ -417,8 +371,8 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
     msgRetryCounterCache,
     userDevicesCache,
     getMessage: async (key) => {
-      if (!key?.id) return undefined;
-      return mainMessagesCache.get(key.id);
+      if (!key?.id || !key.remoteJid) return undefined;
+      return mainMessagesCache.get(`${key.remoteJid}:${key.id}`);
     },
     printQRInTerminal: false,
     browser: Browsers.ubuntu("Chrome"),
@@ -629,8 +583,8 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
         phone_number: botPhoneNumber,
       });
       if (sessionName !== botJid) db.deleteBot(sessionName);
-      db.invalidateBotDbCache(botJid);
-      db.invalidateBotDbCache(sessionName);
+      db.invalidateBotDbCache?.(botJid);
+      db.invalidateBotDbCache?.(sessionName);
       resetReconnectAttempts(sessionName);
       pairingRetryAttempts.delete(sessionName);
       void preloadMenuBanner(extendedSock).catch(() => {});
@@ -662,7 +616,7 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
       const logoutBotJid = sock.user?.id ? jidNormalizedUser(sock.user.id) : sessionName;
       if (hasConnected) {
         db.setBot(logoutBotJid, { status: "offline" });
-        db.invalidateBotDbCache(logoutBotJid);
+        db.invalidateBotDbCache?.(logoutBotJid);
       }
       logInfo("Sesión cerrada por comando del bot. No se reconectará automáticamente.", "alert");
 
@@ -705,7 +659,7 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
     if (disconnectedBotJid) {
       if (hasConnected) {
         db.setBot(disconnectedBotJid, { status: "offline" });
-        db.invalidateBotDbCache(disconnectedBotJid);
+        db.invalidateBotDbCache?.(disconnectedBotJid);
       }
     }
 
@@ -832,8 +786,8 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
     if (validMessages.length === 0) return;
 
     validMessages.forEach((msg) => {
-      if (msg.key?.id && msg.message) {
-        mainMessagesCache.set(msg.key.id, msg.message);
+      if (msg.key?.id && msg.key.remoteJid && msg.message) {
+        mainMessagesCache.set(`${msg.key.remoteJid}:${msg.key.id}`, msg.message);
       }
     });
 

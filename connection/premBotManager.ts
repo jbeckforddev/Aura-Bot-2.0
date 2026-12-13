@@ -1,8 +1,7 @@
-import { buildGroupWelcome } from "../core/groupWelcome.ts";
+import { socketCache } from "../core/socketCache.ts";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
-  fetchLatestWaWebVersion,
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
   useSQLiteAuthState,
@@ -20,6 +19,7 @@ import {
   invalidateGroupCache,
 } from "../handler.ts";
 import { getPlugins } from "../core/cmdLoader.ts";
+import { buildGroupWelcome } from "../core/groupWelcome.ts";
 import {
   handleAntilink,
   handleGroupCall,
@@ -35,6 +35,7 @@ import {
 } from "../core/premiumTokens.ts";
 import { logInfo, operationLogger } from "../core/logger.ts";
 import { resolveBotType } from "../core/botType.ts";
+import { trackCache, untrackCache } from "../core/diagnostics.ts";
 import {
   registerActiveBot,
   unregisterActiveBot,
@@ -69,13 +70,9 @@ const recentMessages = new LRUCache<string, proto.IMessage>({
   max: 1500,
   ttl: 15 * 60 * 1000,
 });
+trackCache("prem.recentMessages", recentMessages);
 const PAIRING_CODE_REQUEST_DELAY_MS = 3000;
-const WA_WEB_VERSION_TIMEOUT_MS = 8000;
-const WA_WEB_VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_RECONNECT_ATTEMPTS = 6;
-
-let waWebVersionPromise: Promise<[number, number, number]> | undefined;
-let waWebVersionExpiresAt = 0;
 
 function deleteActivePremBot(
   sessionName: string,
@@ -115,11 +112,15 @@ function withSessionPrefix(sessionName: string, prefix: "prem" | "sub"): string 
 }
 
 function createBoundedCacheStore(max: number, ttl: number) {
-  const cache = new LRUCache<string, unknown>({ max, ttl });
+  const cache = socketCache<{}>(max, ttl);
   return {
+    get size(): number {
+      return cache.size;
+    },
     get: <T>(key: string): T | undefined => cache.get(key) as T | undefined,
     set: <T>(key: string, value: T): void => {
-      cache.set(key, value);
+      if (value == null) cache.delete(key);
+      else cache.set(key, value);
     },
     del: (key: string): void => {
       cache.delete(key);
@@ -128,37 +129,6 @@ function createBoundedCacheStore(max: number, ttl: number) {
       cache.clear();
     },
   };
-}
-
-async function getWebVersion(): Promise<[number, number, number]> {
-  if (!waWebVersionPromise || Date.now() >= waWebVersionExpiresAt) {
-    waWebVersionExpiresAt = Date.now() + WA_WEB_VERSION_CACHE_TTL_MS;
-    let timeout: NodeJS.Timeout;
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeout = setTimeout(
-        () =>
-          reject(
-            new Error(
-              `La consulta de versión de WhatsApp Web superó ${WA_WEB_VERSION_TIMEOUT_MS} ms.`,
-            ),
-          ),
-        WA_WEB_VERSION_TIMEOUT_MS,
-      );
-    });
-    waWebVersionPromise = Promise.race([
-      fetchLatestWaWebVersion().then(
-        ({ version }) => version as [number, number, number],
-      ),
-      timeoutPromise,
-    ])
-      .finally(() => clearTimeout(timeout))
-      .catch((error) => {
-        waWebVersionPromise = undefined;
-        waWebVersionExpiresAt = 0;
-        throw error;
-      });
-  }
-  return waWebVersionPromise;
 }
 
 async function preparePremSession(sessionName: string): Promise<string> {
@@ -337,20 +307,26 @@ async function connectPremBotNow(
     return null;
   }
 
-  let version: [number, number, number] | undefined;
-  try {
-    version = await getWebVersion();
-  } catch (error) {
-    logInfo(`Baileys usará versión interna para ${sessionName}: ${String(error)}`, "warn");
-  }
-
   const signalCache = createBoundedCacheStore(1500, 5 * 60 * 1000);
   const retryCache = createBoundedCacheStore(500, 3 * 60 * 1000);
   const deviceCache = createBoundedCacheStore(1500, 5 * 60 * 1000);
+  const trackedPremCaches: Array<{ name: string; cache: { readonly size: number } }> = [];
+  const trackPremCache = (name: string, cache: { readonly size: number }) => {
+    trackCache(name, cache);
+    trackedPremCaches.push({ name, cache });
+  };
+  const untrackPremCaches = () => {
+    for (const entry of trackedPremCaches) {
+      untrackCache(entry.name, entry.cache);
+    }
+    trackedPremCaches.length = 0;
+  };
+  trackPremCache("prem.signalKeyCache", signalCache);
+  trackPremCache("prem.msgRetryCounterCache", retryCache);
+  trackPremCache("prem.userDevicesCache", deviceCache);
   let socket: ExtendedWASocket;
   try {
     socket = makeWASocket({
-      version: version || [2, 3000, 1042466098],
       auth: {
         creds: state.creds,
         keys: makeCacheableSignalKeyStore(state.keys, PREM_BOT_LOGGER, signalCache),
@@ -358,7 +334,7 @@ async function connectPremBotNow(
       msgRetryCounterCache: retryCache,
       userDevicesCache: deviceCache,
       getMessage: async (key) =>
-        key?.id ? recentMessages.get(key.id) : undefined,
+        key?.id && key.remoteJid ? recentMessages.get(`${sessionName}:${key.remoteJid}:${key.id}`) : undefined,
       printQRInTerminal: false,
       browser: Browsers.ubuntu("Chrome"),
       logger: PREM_BOT_LOGGER,
@@ -379,6 +355,7 @@ async function connectPremBotNow(
     try {
       close?.();
     } catch {}
+    untrackPremCaches();
     throw error;
   }
 
@@ -427,6 +404,9 @@ async function connectPremBotNow(
         deviceCache.flushAll();
       } catch {}
       try {
+        untrackPremCaches();
+      } catch {}
+      try {
         close?.();
       } catch {}
     })();
@@ -471,10 +451,8 @@ async function connectPremBotNow(
   let connected = registered;
   let closed = false;
   let pairingCodeRequested = false;
-  const knownGroupJids = new LRUCache<string, true>({
-    max: 500,
-    ttl: 60 * 60 * 1000,
-  });
+  const knownGroupJids = socketCache<true>(500, 60 * 60 * 1000);
+  trackPremCache("prem.knownGroupJids", knownGroupJids);
 
   const pairingTimer = !registered
     ? setTimeout(() => {
@@ -593,8 +571,8 @@ async function connectPremBotNow(
       if (sessionName !== botJid) db.deleteBot(sessionName);
       ACTIVE_PREM_BOTS.set(sessionName, socket);
       registerActiveBot(sessionName, socket);
-      db.invalidateBotDbCache(botJid);
-      db.invalidateBotDbCache(sessionName);
+      db.invalidateBotDbCache?.(botJid);
+      db.invalidateBotDbCache?.(sessionName);
       await options.onConnected?.(botType);
       return;
     }
@@ -616,7 +594,7 @@ async function connectPremBotNow(
     );
     if (botJid && connected) {
       db.setBot(botJid, { status: "offline" });
-      db.invalidateBotDbCache(botJid);
+      db.invalidateBotDbCache?.(botJid);
     }
     if (socket.manualLogout) {
       await unlinkPremBot(sessionName, socket, "cierre manual");
@@ -700,8 +678,8 @@ async function connectPremBotNow(
     if (validMessages.length === 0) return;
 
     for (const message of validMessages) {
-      if (message.key?.id && message.message) {
-        recentMessages.set(message.key.id, message.message);
+      if (message.key?.id && message.key.remoteJid && message.message) {
+        recentMessages.set(`${sessionName}:${message.key.remoteJid}:${message.key.id}`, message.message);
       }
     }
     await Promise.allSettled(
@@ -773,23 +751,19 @@ async function connectPremBotNow(
       const enabled = action === "add" ? group.welcome : group.goodbye;
       if (!enabled) return;
       const metadata = await getGroupMetadata(id, socket);
-      const groupName = metadata?.subject || group.group_name || id;
-      const mentions = participants
+      const participantJids = participants
         .map((participant: string | { id?: string }) =>
-          typeof participant === "string" ? participant : participant.id,
+          typeof participant === "string" ? participant : participant?.id,
         )
         .filter((participant): participant is string => Boolean(participant));
-      if (mentions.length === 0) return;
-      if (action === "remove") {
-        const result = buildGroupWelcome({ action, group: { ...group, group_name: groupName }, metadata, participants: mentions });
-        if (result) await socket.sendMessage(id, result);
-        return;
-      }
-      const setting = group.welcomeMessage;
-      const text = String(setting || "Bienvenido/a @user a @group")
-        .replaceAll("@group", groupName)
-        .replaceAll("@user", mentions.map((jid) => `@${jid.split("@")[0]}`).join(", "));
-      await socket.sendMessage(id, { text, mentions });
+      const result = buildGroupWelcome({
+        action,
+        group: { ...group, group_name: group.group_name || id },
+        metadata,
+        participants: participantJids,
+        compact: true,
+      });
+      if (result) await socket.sendMessage(id, result);
     } catch (error) {
       logInfo(`Error de participantes en sesión premium: ${String(error)}`, "error");
     }

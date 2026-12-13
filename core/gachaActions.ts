@@ -6,6 +6,8 @@ import { economyTarget } from "./economyRuntime.ts";
 import { getTargetJids } from "./groupUtils.ts";
 import { formatMoney } from "./economyConfig.ts";
 import { getGachaCharacters, gachaImageAllowed, type GachaCharacter } from "./gachaRuntime.ts";
+import { selectPreview, variantDetails, variantLine, parsePreviewMode, carouselOrder } from "./gachaPreview.ts";
+import { sendGachaCarousel } from "./gachaCarousel.ts";
 import {
   acceptTrade, deleteFavorite, deleteOwnedCard, getFavorite, getClaimMessage, favoriteRankings,
   giveCards, imageKey, listOwned, listSales, makeTrade, purchaseCard,
@@ -116,37 +118,94 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
       }
       case "winfo":
       case "wimage": {
-        if(!query) return reply(ctx,"Uso: "+suffix(ctx,action)+" <personaje> [#ID]");
-        const {term,image}=readQuery(query);
+        const mode=parsePreviewMode(query);
+        if(!mode.query) {
+          const command=suffix(ctx,action==="wimage"?"vw":"winfo");
+          return reply(ctx,[
+            "╭〔 🎴 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕━⬣",
+            "┃ 𝐂𝐎𝐍𝐒𝐔𝐋𝐓𝐀 𝐃𝐄 𝐏𝐄𝐑𝐒𝐎𝐍𝐀𝐉𝐄𝐒",
+            "╰━━━━━━━━━━━━⬣",
+            "",
+            "╭〔 𝐔𝐒𝐎 〕⬣",
+            "┃ "+command+" <personaje> [#ID]",
+            "┃",
+            "┃ "+command+" Miku Nakano",
+            "┃ "+command+" Miku Nakano #25",
+            "╰━━━━━━━━━━━━⬣",
+            "",
+            action==="wimage"?"Desliza para ver las variantes o indica un ID para consultar una carta.":"Consulta la información y los propietarios de las variantes.",
+            "╰〔 ⚡ 𝐆𝐀𝐂𝐇𝐀 〕⬣"
+          ].join("\n"));
+        }
+        const {term,image}=readQuery(mode.query);
         const c=character(term);
-        const chosen=image===null || image===-1 ? c.images[0] : c.images.find(img=>img.id===image);
-        if(image!==null && image!==-1 && !c.images.some(img=>img.id===image)) throw new Error("Esa imagen no existe.");
-        const variants=c.images.map(i=>({id:i.id,owner:getGachaOwnership(ctx.from,c.id,i.id)}));
-        const selected=image===null?variants:image===-1?variants.filter(v=>v.owner?.legacy).slice(0,1):variants.filter(v=>v.id===image);
-        if(image===-1&&!selected.length) throw new Error("No hay propiedad antigua para este personaje.");
         const votes=voteCount(ctx.from,c.id);
+        const variants=c.images.map(i=>({
+          ...variantDetails(c,i,votes),
+          owner:getGachaOwnership(ctx.from,c.id,i.id)
+        }));
+        const chosen=selectPreview(variants,image,action==="wimage"?randomInt:()=>0);
+        if(!chosen) throw new Error(image===-1?"No hay propiedad antigua para este personaje.":"Esa imagen no existe.");
         const free=variants.filter(v=>!v.owner).length;
-        const display=action==="wimage"&&image===null&&chosen?variants.filter(v=>v.id===chosen.id):selected;
-        const mentions=[...new Set(display.flatMap(v=>v.owner?[v.owner.user_id]:[]))];
+        const cardValue=formatMoney(chosen.value,ctx);
+        const ownerText=(v:typeof chosen)=>v.owner?"Ocupada por "+tag(v.owner.user_id)+(v.owner.legacy?" (propiedad antigua)":""):"Libre";
+        const mentions=[...new Set(variants.flatMap(v=>v.owner?[v.owner.user_id]:[]))];
         const text=[
           "╭〔 🎴 "+fytBold(c.name.toUpperCase())+" 〕━⬣",
-          "┃ Serie: "+(c.source||"Sin serie"),
-          "┃ Rareza: "+c.rarity,
-          "┃ Tipo: "+c.type,
-          "┃ Valor: "+formatMoney(c.value+votes*100,ctx),
+          "┃ ID: #"+chosen.id,
+          "┃ Serie: "+chosen.source,
+          "┃ Rareza: "+chosen.rarity,
+          "┃ Variantes: "+variants.length,
+          "┃ Tipo: "+chosen.type,
+          "┃ Valor: "+cardValue,
           "┃ Votos: "+votes,
+          "┃ Estado: "+ownerText(chosen),
           "┃ Libres: "+free+"/"+variants.length,
-          "┃ Estado: "+(free===0?"Ocupado":free===variants.length?"Disponible":"Parcialmente ocupado"),
           "╰━━━━━━━━━━━━⬣",
-          "╭〔 𝐏𝐑𝐎𝐏𝐈𝐄𝐃𝐀𝐃 〕⬣",
-          ...display.map(v=>"┃ #"+(v.owner?.legacy?"antiguo":v.id)+" · "+(v.owner?"Ocupada por "+tag(v.owner.user_id):"Libre")),
-          ...(action==="wimage"&&image===null?["┃ Todas las variantes: "+suffix(ctx,"winfo")+" "+c.name]:[]),
-          ...(c.name==="Sakura Miku"?["┃ Art by KEI © Crypton Future Media, INC. www.piapro.net"]:[]),
+          "╭〔 𝐕𝐀𝐑𝐈𝐀𝐍𝐓𝐄𝐒 〕⬣",
+          ...variants.map(v=>"┃ "+variantLine(chosen,v,ownerText(v),value=>formatMoney(value,ctx))),
+          ...(action==="wimage"?["┃ Imagen de muestra: #"+chosen.id,"┃ Ver otra: "+suffix(ctx,"vw")+" "+c.name+" #ID"]:[]),
+          ...(chosen.artist?["┃ Arte: "+chosen.artist,"┃ "+(chosen.artSource||"")]:[]),
           "╰━━━━━━━━━━━━⬣",
         ].join("\n");
         if(action==="wimage") {
-          if(!chosen) throw new Error("Este personaje no tiene imágenes válidas.");
           if(!gachaImageAllowed(c.id)) return reply(ctx,text+"\nImagen oficial: https://piapro.net/intl/en_character.html",mentions);
+          if(mode.textOnly)return reply(ctx,text,mentions);
+          if(!mode.single&&image===null&&variants.length>1){
+            const order=carouselOrder(variants,chosen.id);
+            const title=[
+              "╭〔 🎴 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕━⬣",
+              "┃ "+fytBold(c.name.toUpperCase()),
+              "╰━━━━━━━━━━━━⬣",
+              "┃ ✦ Variantes: "+variants.length,
+              "┃ ✦ Libres: "+free+"/"+variants.length,
+              "┃ ✦ Desliza para ver las cartas",
+              "╰〔 ⚡ 𝐆𝐀𝐂𝐇𝐀 〕⬣"
+            ].join("\n");
+            const cards=order.map((v,index)=>({
+              id:v.id,url:v.url,title:"🎴 "+fytBold(c.name.toUpperCase())+" · #"+v.id,
+              body:[
+                "╭〔 𝐅𝐈𝐂𝐇𝐀 𝐃𝐄 𝐂𝐀𝐑𝐓𝐀 〕⬣",
+                "┃ ✦ ID: #"+v.id+" · "+(index+1)+"/"+order.length,
+                "┃ ✦ Rareza: "+v.rarity,
+                "┃ ✦ Tipo: "+v.type,
+                "┃ ✦ Serie: "+v.source,
+                "┃ ✦ Valor: "+formatMoney(v.value,ctx),
+                "┃ ✦ Votos: "+votes,
+                "┃ "+(v.owner?"🔒":"🔓")+" Estado: "+ownerText(v),
+                ...(v.artist?["┃ ✦ Arte: "+v.artist,"┃ "+(v.artSource||"")]:[]),
+                "╰━━━━━━━━━━━━⬣"
+              ].join("\n"),
+              buttonId:suffix(ctx,"vw")+" "+c.name+" #"+v.id+" --single",
+              ownerJid:v.owner?.user_id
+            }));
+            if(await sendGachaCarousel(ctx,title,cards))return;
+          }
+          if(text.length>900) {
+            try { await ctx.reply({image:{url:chosen.url},caption:c.name+" · #"+chosen.id+" · "+chosen.rarity+(chosen.artist?"\nArte: "+chosen.artist+" · "+(chosen.artSource||""):"")}); }
+            catch { return reply(ctx,text+"\nImagen no disponible temporalmente.",mentions); }
+            return reply(ctx,text,mentions);
+          }
           try { return await ctx.reply({image:{url:chosen.url},caption:text,mentions}); }
           catch { return reply(ctx,text+"\nImagen no disponible temporalmente.",mentions); }
         }

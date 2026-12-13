@@ -1,273 +1,290 @@
-import { rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { LRUCache } from "lru-cache";
 import {
   downloadToCache,
-  pickSearchResult,
-  requestJson,
   safeFileName,
   formatCount,
 } from "../../core/downloadUtils.ts";
-import { DL_CONFIG } from "../../config.ts";
 import {
   prepareDownloadCharge,
   confirmDownloadCharge,
   formatMoney,
 } from "../../core/economyConfig.ts";
-import type {
-  CommandContext,
-  TikTokSearchResponse,
-} from "../../types/index.d.ts";
+import type { CommandContext } from "../../types/index.d.ts";
 import { isTikTokUrl, tiktokUrlFormatter } from "../../utils/formatter.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { DL_TEMPLATE } from "../../utils/template.ts";
 import { CONVERT_TO_AVC } from "../../utils/converter.ts";
 import { sendAlbumMessage } from "../../core/mediaSendUtils.ts";
 import { t } from "../../src/langs/index.ts";
+import {
+  downloadTikTokFile,
+  fetchTikTokMedia,
+  searchTikTok,
+} from "../../src/api/TikTokDownloader.ts";
 
-const LEGACY_API = DL_CONFIG.alya.BASE_URL.replace(/\/+$/, "");
-const KEY = DL_CONFIG.alya.API_KEY;
-const TIKWM_API = "https://www.tikwm.com/api";
-const CACHE_TTL = 300_000;
+const execFileAsync = promisify(execFile);
 
-type TikWMVideoResponse = {
-  code?: number;
-  msg?: string;
-  data?: {
-    id?: string;
-    title?: string;
-    cover?: string;
-    origin_cover?: string;
-    duration?: number;
-    play?: string;
-    wmplay?: string;
-    hdplay?: string;
-    images?: string[];
-    music_info?: {
-      title?: string;
-      author?: string;
-      play?: string;
-    };
-    author?: {
-      nickname?: string;
-      fullname?: string;
-      unique_id?: string;
-      avatar?: string;
-    };
-    play_count?: number | string;
-    digg_count?: number | string;
-    comment_count?: number | string;
-    share_count?: number | string;
-  };
+interface AuraHwProfile {
+  cpuThreads?: number;
+  cuda?: boolean;
+  h264Nvenc?: boolean;
+  runWithGpuSlot?: <T>(task: () => Promise<T>) => Promise<T>;
+  runWithCpuSlot?: <T>(task: () => Promise<T>) => Promise<T>;
+}
+
+interface MediaProbe {
+  vCodec: string;
+  pixFmt: string;
+  aCodec: string;
+}
+
+const MAX_RAM_VIDEO_BYTES = 25 * 1024 * 1024;
+const IMAGE_DOWNLOAD_CONCURRENCY = 6;
+
+const gTk = globalThis as unknown as {
+  __AURA_HW__?: AuraHwProfile;
+  __auraTkSearchCache?: LRUCache<string, string>;
+  __auraTkMetaCache?: LRUCache<string, Awaited<ReturnType<typeof fetchTikTokMedia>>>;
+  __auraTkVideoCache?: LRUCache<string, Buffer>;
 };
 
-const searchCache = new Map<string, { url: string; exp: number }>();
-const metaCache = new Map<string, { data: TikWMVideoResponse; exp: number }>();
+const searchCache = (gTk.__auraTkSearchCache ??= new LRUCache<string, string>({
+  max: 500,
+  ttl: 10 * 60 * 1000,
+}));
 
-function pruneCache<T>(cache: Map<string, { exp: number } & T>) {
-  if (cache.size <= 150) return;
-  const now = Date.now();
-  for (const [key, value] of cache.entries()) {
-    if (value.exp <= now) cache.delete(key);
-  }
-}
+const metaCache = (gTk.__auraTkMetaCache ??= new LRUCache<
+  string,
+  Awaited<ReturnType<typeof fetchTikTokMedia>>
+>({
+  max: 500,
+  ttl: 10 * 60 * 1000,
+}));
 
-async function fetchImageAsDataUri(imageUrl?: string): Promise<string> {
-  if (!imageUrl || !/^https?:\/\//.test(imageUrl)) return "";
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const res = await fetch(imageUrl, { signal: controller.signal });
-    if (!res.ok) return "";
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length > 130_000) return "";
-    const mime = res.headers.get("content-type") || "image/jpeg";
-    return `data:${mime};base64,${buf.toString("base64")}`;
-  } catch {
-    return "";
-  } finally {
-    clearTimeout(timer);
-  }
-}
+const videoRamCache = (gTk.__auraTkVideoCache ??= new LRUCache<string, Buffer>({
+  max: 35,
+  ttl: 10 * 60 * 1000,
+}));
 
-function buildTikTokRichCard(cardData: {
-  id: string;
-  title: string;
-  author: string;
-  handle: string;
-  views: string;
-  likes: string;
-  comments: string;
-  shares: string;
-  duration: string;
-  music: string;
-  cost: string;
-  url: string;
-  mode: "VIDEO HD" | "PHOTO ALBUM";
-  coverUri: string;
-  avatarUri: string;
-}) {
-  const serialized = JSON.stringify(cardData);
-
-  const html = `<style>
-*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
-body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#040407;color:#f8fafc;padding:10px}
-.card{max-width:410px;margin:0 auto;background:#09090f;border:1px solid #1f1f2e;border-radius:20px;overflow:hidden;box-shadow:0 20px 50px rgba(0,0,0,.85),0 0 25px rgba(254,44,85,.12);position:relative}
-.card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,#25f4ee,#fe2c55,#25f4ee);background-size:200% 100%;animation:glow 3s linear infinite;z-index:5}
-@keyframes glow{0%{background-position:0% 0%}100%{background-position:200% 0%}}
-
-.hero{position:relative;height:150px;background:radial-gradient(circle at 20% 20%,#2b0918,#081c24 85%);overflow:hidden}
-.hero-cov{width:100%;height:100%;object-fit:cover;display:block;filter:brightness(0.75) contrast(1.1)}
-.hero-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(4,4,7,0.2) 0%,rgba(9,9,15,0.98) 100%);display:flex;flex-direction:column;justify-content:space-between;padding:12px 14px}
-
-.top-bar{display:flex;justify-content:space-between;align-items:center}
-.badge{font-size:10px;font-weight:900;letter-spacing:.8px;padding:4px 9px;border-radius:999px;text-transform:uppercase;backdrop-filter:blur(6px)}
-.badge-mode{background:rgba(254,44,85,0.22);color:#ff6b8b;border:1px solid rgba(254,44,85,0.5)}
-.badge-cost{background:rgba(37,244,238,0.16);color:#25f4ee;border:1px solid rgba(37,244,238,0.45)}
-
-.author-row{display:flex;align-items:center;gap:10px}
-.avatar{width:40px;height:40px;border-radius:50%;border:2px solid #25f4ee;background:#161622;object-fit:cover;flex:none;display:flex;align-items:center;justify-content:center;font-weight:900;color:#25f4ee;font-size:15px}
-.author-meta{min-width:0;flex:1}
-.author-name{font-size:14.5px;font-weight:900;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.author-sub{font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-.body{padding:12px 14px 14px}
-.caption{font-size:12px;color:#cbd5e1;line-height:1.4;background:#0f0f18;border:1px solid #1c1c2b;border-radius:11px;padding:9px 11px;margin-bottom:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.music-row{display:flex;align-items:center;gap:6px;font-size:11px;color:#25f4ee;margin-bottom:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}
-.stat-box{background:#0e0e17;border:1px solid #1b1b29;border-radius:11px;padding:7px 4px;text-align:center}
-.stat-val{font-size:12.5px;font-weight:900;color:#fff}
-.stat-lbl{font-size:9.5px;color:#64748b;text-transform:uppercase;letter-spacing:.5px;margin-top:2px}
-
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.btn{border:none;border-radius:10px;padding:9px 10px;font-size:11.5px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px;transition:transform .1s}
-.btn:active{transform:scale(0.96)}
-.btn-copy{background:linear-gradient(135deg,#fe2c55,#d91b42);color:#fff;box-shadow:0 4px 14px rgba(254,44,85,.3)}
-.btn-info{background:#151522;border:1px solid #28283e;color:#25f4ee}
-
-.toast{position:fixed;bottom:14px;left:50%;transform:translateX(-50%) translateY(20px);background:#25f4ee;color:#040407;font-size:11.5px;font-weight:900;padding:7px 14px;border-radius:999px;opacity:0;pointer-events:none;transition:all .2s;z-index:99}
-.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
-</style>
-
-<div class="card">
-  <div class="hero">
-    <img id="covImg" class="hero-cov" style="display:none" alt="Cover">
-    <div class="hero-shade">
-      <div class="top-bar">
-        <span class="badge badge-mode" id="modeBadge"></span>
-        <span class="badge badge-cost" id="costBadge"></span>
-      </div>
-      <div class="author-row">
-        <img id="avaImg" class="avatar" style="display:none" alt="Avatar">
-        <div id="avaFallback" class="avatar">♪</div>
-        <div class="author-meta">
-          <div class="author-name" id="authorName"></div>
-          <div class="author-sub" id="authorHandle"></div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <div class="body">
-    <div class="caption" id="videoTitle"></div>
-    <div class="music-row" id="musicInfo"></div>
-
-    <div class="stats">
-      <div class="stat-box">
-        <div class="stat-val" id="stViews"></div>
-        <div class="stat-lbl">Vistas</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-val" id="stLikes"></div>
-        <div class="stat-lbl">Likes</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-val" id="stComments"></div>
-        <div class="stat-lbl">Coments</div>
-      </div>
-      <div class="stat-box">
-        <div class="stat-val" id="stShares"></div>
-        <div class="stat-lbl">Shares</div>
-      </div>
-    </div>
-
-    <div class="actions">
-      <button class="btn btn-copy" onclick="copyUrl()">🔗 Copiar Enlace</button>
-      <button class="btn btn-info" onclick="showDetails()">📊 Ver Ficha</button>
-    </div>
-  </div>
-</div>
-
-<div class="toast" id="toast"></div>
-
-<script>
-const D = ${serialized};
-function $(id){ return document.getElementById(id); }
-
-function init(){
-  if (D.coverUri) {
-    $("covImg").src = D.coverUri;
-    $("covImg").style.display = "block";
-  }
-  if (D.avatarUri) {
-    $("avaImg").src = D.avatarUri;
-    $("avaImg").style.display = "block";
-    $("avaFallback").style.display = "none";
-  }
-  $("modeBadge").textContent = "♪ " + D.mode + (D.duration ? " • " + D.duration : "");
-  $("costBadge").textContent = D.cost;
-  $("authorName").textContent = D.author;
-  $("authorHandle").textContent = "@" + D.handle;
-  $("videoTitle").textContent = D.title;
-  $("musicInfo").textContent = "🎵 " + D.music;
-  $("stViews").textContent = D.views;
-  $("stLikes").textContent = D.likes;
-  $("stComments").textContent = D.comments;
-  $("stShares").textContent = D.shares;
-}
-
-function copyUrl(){
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(D.url).catch(function(){});
-  } else {
-    const t = document.createElement("textarea");
-    t.value = D.url;
-    document.body.appendChild(t);
-    t.select();
-    try { document.execCommand("copy"); } catch(e){}
-    document.body.removeChild(t);
-  }
-  const el = $("toast");
-  el.textContent = "Enlace copiado al portapapeles";
-  el.classList.add("show");
-  setTimeout(function(){ el.classList.remove("show"); }, 1600);
-}
-
-function showDetails(){
-  alert(
-    "🎵 TIKTOK ENGINE // METADATA\\n\\n" +
-    "• ID: " + D.id + "\\n" +
-    "• Autor: " + D.author + " (@" + D.handle + ")\\n" +
-    "• Formato: " + D.mode + " (AVC H.264)\\n" +
-    "• Audio: " + D.music + "\\n" +
-    "• Estadísticas: " + D.views + " vistas | " + D.likes + " likes\\n" +
-    "• Costo: " + D.cost + "\\n\\n" +
-    "Enlace:\\n" + D.url
+function getTempPath(prefix: string, ext: string): string {
+  const baseDir = process.env.GLOBAL_CUSTOM_TMP || process.env.TMPDIR || tmpdir();
+  return path.join(
+    baseDir,
+    `${prefix}_${process.pid}_${randomBytes(8).toString("hex")}.${ext}`,
   );
 }
 
-init();
-</script>`;
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let cursor = 0;
 
-  return {
-    view_model: {
-      __typename: "GenAISingleLayoutViewModel",
-      primitive: {
-        __typename: "FOAHtmlPrimitiveDemoDONOTUSE",
-        trusted_sources: [],
-        payload: html,
-      },
-    },
+  const runner = async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= items.length) break;
+      try {
+        results[idx] = { status: "fulfilled", value: await worker(items[idx], idx) };
+      } catch (reason) {
+        results[idx] = { status: "rejected", reason };
+      }
+    }
   };
+
+  const count = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(Array.from({ length: count }, () => runner()));
+  return results;
+}
+
+async function probeMedia(filePath: string): Promise<MediaProbe | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-show_entries",
+        "stream=codec_type,codec_name,pix_fmt",
+        "-of",
+        "json",
+        filePath,
+      ],
+      { timeout: 5000, windowsHide: true, maxBuffer: 1024 * 1024 },
+    );
+
+    const parsed = JSON.parse(stdout) as {
+      streams?: Array<{
+        codec_type?: string;
+        codec_name?: string;
+        pix_fmt?: string;
+      }>;
+    };
+
+    const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+    const video = streams.find((s) => s.codec_type === "video");
+    const audio = streams.find((s) => s.codec_type === "audio");
+
+    return {
+      vCodec: String(video?.codec_name || "").toLowerCase(),
+      pixFmt: String(video?.pix_fmt || "").toLowerCase(),
+      aCodec: String(audio?.codec_name || "").toLowerCase(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function isValidFile(filePath: string): Promise<boolean> {
+  try {
+    const info = await stat(filePath);
+    return info.isFile() && info.size > 1024;
+  } catch {
+    return false;
+  }
+}
+
+async function fastRemuxMp4(inputPath: string): Promise<string> {
+  const outPath = getTempPath("tk_remux", "mp4");
+  try {
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        inputPath,
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0?",
+        "-c",
+        "copy",
+        "-movflags",
+        "+faststart",
+        outPath,
+      ],
+      { timeout: 25_000, windowsHide: true },
+    );
+    if (await isValidFile(outPath)) return outPath;
+  } catch {}
+  await rm(outPath, { force: true }).catch(() => undefined);
+  return inputPath;
+}
+
+async function transcodeWithNvenc(
+  inputPath: string,
+  probe: MediaProbe | null,
+  hw: AuraHwProfile,
+): Promise<string | null> {
+  const outPath = getTempPath("tk_nvenc", "mp4");
+  const audioArgs = !probe?.aCodec
+    ? ["-an"]
+    : probe.aCodec === "aac"
+      ? ["-c:a", "copy"]
+      : ["-c:a", "aac", "-b:a", "128k", "-ac", "2"];
+
+  const canCudaDecode =
+    Boolean(hw.cuda) &&
+    probe?.pixFmt === "yuv420p" &&
+    (probe.vCodec === "hevc" || probe.vCodec === "h264");
+
+  const buildArgs = (useCudaDecode: boolean) => {
+    const args = ["-y", "-hide_banner", "-loglevel", "error"];
+    if (useCudaDecode) {
+      args.push("-hwaccel", "cuda");
+    } else {
+      args.push("-threads", "0");
+    }
+    args.push(
+      "-i",
+      inputPath,
+      "-map",
+      "0:v:0",
+      "-map",
+      "0:a:0?",
+      "-vf",
+      "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p",
+      "-c:v",
+      "h264_nvenc",
+      "-preset",
+      "p4",
+      "-tune",
+      "hq",
+      "-rc",
+      "vbr",
+      "-cq",
+      "24",
+      "-b:v",
+      "0",
+      "-profile:v",
+      "main",
+      "-pix_fmt",
+      "yuv420p",
+      ...audioArgs,
+      "-movflags",
+      "+faststart",
+      outPath,
+    );
+    return args;
+  };
+
+  const runGpu = hw.runWithGpuSlot ?? (<T>(fn: () => Promise<T>) => fn());
+
+  return runGpu(async () => {
+    if (canCudaDecode) {
+      try {
+        await execFileAsync("ffmpeg", buildArgs(true), {
+          timeout: 60_000,
+          windowsHide: true,
+        });
+        if (await isValidFile(outPath)) return outPath;
+      } catch {}
+    }
+
+    try {
+      await execFileAsync("ffmpeg", buildArgs(false), {
+        timeout: 60_000,
+        windowsHide: true,
+      });
+      if (await isValidFile(outPath)) return outPath;
+    } catch {}
+
+    await rm(outPath, { force: true }).catch(() => undefined);
+    return null;
+  });
+}
+
+async function ensureAvcOptimal(inputPath: string): Promise<string> {
+  const hw = gTk.__AURA_HW__;
+  const probe = await probeMedia(inputPath);
+
+  if (
+    probe &&
+    probe.vCodec === "h264" &&
+    probe.pixFmt === "yuv420p" &&
+    (!probe.aCodec || probe.aCodec === "aac")
+  ) {
+    return fastRemuxMp4(inputPath);
+  }
+
+  if (hw?.h264Nvenc) {
+    const gpuFile = await transcodeWithNvenc(inputPath, probe, hw);
+    if (gpuFile) return gpuFile;
+  }
+
+  const runCpu = hw?.runWithCpuSlot ?? (<T>(fn: () => Promise<T>) => fn());
+  return runCpu(() => CONVERT_TO_AVC(inputPath));
 }
 
 export default {
@@ -276,7 +293,9 @@ export default {
   description: t("cmd_busca_y_descarga_videos_de_tik_fd0719dc"),
   async run(ctx: CommandContext) {
     const { args = [], reply, react, sock, from, msg } = ctx;
-    const query = Array.isArray(args) ? args.join(" ").trim() : String(args ?? "").trim();
+    const query = Array.isArray(args)
+      ? args.join(" ").trim()
+      : String(args ?? "").trim();
     if (!query) return reply(t("cmd_proporciona_una_busqueda_o_un__4bcc0240"));
 
     void react("⏳").catch(() => undefined);
@@ -285,106 +304,92 @@ export default {
 
     try {
       const formattedUrl = tiktokUrlFormatter(query);
-      let url: string;
-      const now = Date.now();
+      let url: string | undefined;
 
       if (isTikTokUrl(formattedUrl)) {
         url = formattedUrl;
       } else {
-        const cachedKey = query.toLowerCase();
-        const cachedSearch = searchCache.get(cachedKey);
-
-        if (cachedSearch && cachedSearch.exp > now) {
-          url = cachedSearch.url;
-        } else {
-          const search = await requestJson<TikTokSearchResponse>(
-            `${LEGACY_API}/search/tiktok?query=${encodeURIComponent(query)}&key=${KEY}`,
-          ).catch(() => null);
-          const result = pickSearchResult(search?.data, query);
-          if (!result?.url) throw new Error("No se encontró ningún video para esa búsqueda.");
-          url = result.url;
-          pruneCache(searchCache);
-          searchCache.set(cachedKey, { url, exp: now + CACHE_TTL });
+        const searchKey = query.toLowerCase();
+        url = searchCache.get(searchKey);
+        if (!url) {
+          url = (await searchTikTok(query).catch(() => null))?.url;
+          if (url) searchCache.set(searchKey, url);
         }
       }
 
-      let data: TikWMVideoResponse | undefined;
-      const cachedMeta = metaCache.get(url);
-
-      if (cachedMeta && cachedMeta.exp > now) {
-        data = cachedMeta.data;
-      } else {
-        data = await requestJson<TikWMVideoResponse>(
-          `${TIKWM_API}/?url=${encodeURIComponent(url)}&hd=1`,
-          45000,
-        );
-        if (data?.data) {
-          pruneCache(metaCache);
-          metaCache.set(url, { data, exp: now + CACHE_TTL });
-        }
+      if (!url) {
+        throw new Error("No se encontró ningún video para esa búsqueda.");
       }
 
-      if (!data?.data) throw new Error("La API no devolvió datos válidos.");
+      let media = metaCache.get(url);
+      if (!media) {
+        media = await fetchTikTokMedia(url);
+        metaCache.set(url, media);
+      }
 
+      const { id, author: account, views, likes, comments, shares } = media;
       const author =
-        data.data.author?.nickname ||
-        data.data.author?.fullname ||
-        data.data.author?.unique_id ||
+        account?.nickname ||
+        account?.fullname ||
+        account?.unique_id ||
         "Desconocido";
-      const handle = data.data.author?.unique_id || "tiktok";
-      const title = data.data.title || "TikTok";
-      const views = data.data.play_count;
-      const likes = data.data.digg_count;
-      const comments = data.data.comment_count;
-      const shares = data.data.share_count;
-      const musicTitle =
-        data.data.music_info?.title || `Audio original - ${author}`;
-      const durationSec = Number(data.data.duration || 0);
-      const durationFmt =
-        durationSec > 0
-          ? `${Math.floor(durationSec / 60)}:${String(durationSec % 60).padStart(2, "0")}`
-          : "";
+      const title = media.title || "TikTok";
+      const postPath = media.type === "image" ? "photo" : "video";
+      const postUrl =
+        account?.unique_id && id
+          ? `https://www.tiktok.com/@${account.unique_id}/${postPath}/${id}`
+          : url;
 
-      const [coverUri, avatarUri] = await Promise.all([
-        fetchImageAsDataUri(data.data.cover || data.data.origin_cover),
-        fetchImageAsDataUri(data.data.author?.avatar),
-      ]);
+      if (media.type === "image") {
+        const { audioUrl } = media;
+        const targetUrls = media.urls.slice(0, 20);
 
-      const imageUrls = Array.isArray(data.data.images)
-        ? data.data.images.filter(
-            (image): image is string =>
-              typeof image === "string" && /^https?:\/\//.test(image),
-          )
-        : [];
-
-      if (imageUrls.length > 0) {
-        const URL_PICTURES = `https://www.tiktok.com/@${handle}/photo/${data.data.id}`;
-        const AUDIO_URL = data.data.music_info?.play || "";
-
-        const imagePromises = imageUrls.slice(0, 20).map(async (imageUrl) => {
-          const file = await downloadToCache(imageUrl, 45000);
-          tempFiles.add(file);
-          const charge = await prepareDownloadCharge(ctx, "image", file);
-          return { file, cost: charge.cost };
-        });
-
-        const audioPromise = AUDIO_URL
+        const audioPromise = audioUrl
           ? (async () => {
-              const file = await downloadToCache(AUDIO_URL, 90000);
+              const file = await downloadToCache(audioUrl, 90_000);
               tempFiles.add(file);
-              const charge = await prepareDownloadCharge(ctx, "document", file);
-              return { file, cost: charge.cost };
-            })()
-          : Promise.resolve({ file: "", cost: 0 });
+              return file;
+            })().catch(() => "")
+          : Promise.resolve("");
 
-        const [downloadedImages, audioResult] = await Promise.all([
-          Promise.all(imagePromises),
+        const [imageSettled, audioFile] = await Promise.all([
+          mapWithConcurrency(
+            targetUrls,
+            IMAGE_DOWNLOAD_CONCURRENCY,
+            async (imageUrl) => {
+              const file = await downloadToCache(imageUrl, 45_000);
+              tempFiles.add(file);
+              return file;
+            },
+          ),
           audioPromise,
         ]);
 
-        const totalCost =
-          downloadedImages.reduce((sum, img) => sum + img.cost, 0) +
-          audioResult.cost;
+        const downloadedFiles = imageSettled
+          .filter(
+            (res): res is PromiseFulfilledResult<string> =>
+              res.status === "fulfilled" && Boolean(res.value),
+          )
+          .map((res) => res.value);
+
+        if (downloadedFiles.length === 0) {
+          throw new Error("No se pudieron descargar las imágenes de TikTok.");
+        }
+
+        let totalCost = 0;
+        for (const imgFile of downloadedFiles) {
+          const charge = await prepareDownloadCharge(ctx, "image", imgFile);
+          totalCost += charge.cost;
+        }
+        if (audioFile) {
+          const audioCharge = await prepareDownloadCharge(
+            ctx,
+            "document",
+            audioFile,
+          );
+          totalCost += audioCharge.cost;
+        }
+
         const formattedCost = formatMoney(totalCost, ctx);
 
         const caption = DL_TEMPLATE({
@@ -398,7 +403,7 @@ export default {
           comments: formatCount(comments),
           shares: formatCount(shares),
           cost: formattedCost,
-          url: URL_PICTURES,
+          url: postUrl,
           showAuthor: true,
           showViews: views !== undefined && views !== null,
           showLikes: likes !== undefined && likes !== null,
@@ -407,44 +412,17 @@ export default {
           loadingText: t("cmd_album_listo_458c0141"),
         });
 
-        try {
-          const { AIRich } = await import("baileys/lib/Builders/ai-rich.js");
-          const rich = new AIRich(sock)
-            .setTitle("🎵 TikTok Slideshow // HD")
-            .setFooter(`${downloadedImages.length} fotos • @${handle}`);
-          rich.addSection(
-            buildTikTokRichCard({
-              id: String(data.data.id || "N/A"),
-              title,
-              author,
-              handle,
-              views: formatCount(views),
-              likes: formatCount(likes),
-              comments: formatCount(comments),
-              shares: formatCount(shares),
-              duration: `${downloadedImages.length} fotos`,
-              music: musicTitle,
-              cost: formattedCost,
-              url: URL_PICTURES,
-              mode: "PHOTO ALBUM",
-              coverUri,
-              avatarUri,
-            }),
-          );
-          await rich.send(from, { quoted: msg });
-        } catch {}
-
-        const album = downloadedImages.map((img, index) => ({
-          image: { url: img.file },
+        const album = downloadedFiles.map((file, index) => ({
+          image: { url: file },
           caption: index === 0 ? caption : "",
         }));
 
         const sendTasks: Promise<unknown>[] = [];
 
-        if (audioResult.file) {
+        if (audioFile) {
           sendTasks.push(
             reply({
-              audio: { url: audioResult.file },
+              audio: { url: audioFile },
               mimetype: "audio/mpeg",
               fileName: `${safeFileName(title, "tiktok")}.mp3`,
             }),
@@ -463,29 +441,40 @@ export default {
         return;
       }
 
-      const primaryVideoUrl = data.data.hdplay || data.data.play || data.data.wmplay;
-      const fallbackVideoUrl = data.data.play || data.data.wmplay;
-      if (!primaryVideoUrl) throw new Error("La API no devolvió un video descargable.");
+      const videoCacheKey = id ? `id:${id}` : postUrl;
+      const cachedVideoBuffer = videoRamCache.get(videoCacheKey);
 
-      const URL_VIDEO = `https://www.tiktok.com/@${handle}/video/${data.data.id}`;
+      let finalVideoFile: string;
+      let cost: number;
 
-      let file = "";
-      try {
-        file = await downloadToCache(primaryVideoUrl, 150000);
-      } catch {
-        if (fallbackVideoUrl && fallbackVideoUrl !== primaryVideoUrl) {
-          file = await downloadToCache(fallbackVideoUrl, 150000);
-        } else {
-          throw new Error("No se pudo descargar el video desde el servidor de origen.");
-        }
+      if (cachedVideoBuffer) {
+        finalVideoFile = getTempPath("tk_hit", "mp4");
+        await writeFile(finalVideoFile, cachedVideoBuffer);
+        tempFiles.add(finalVideoFile);
+        const charge = await prepareDownloadCharge(ctx, "video", finalVideoFile);
+        cost = charge.cost;
+      } else {
+        const rawFile = await downloadTikTokFile(
+          media.urls,
+          150_000,
+          "No se pudo descargar el video desde el servidor de origen.",
+        );
+        tempFiles.add(rawFile);
+
+        const charge = await prepareDownloadCharge(ctx, "video", rawFile);
+        cost = charge.cost;
+
+        finalVideoFile = await ensureAvcOptimal(rawFile);
+        tempFiles.add(finalVideoFile);
+
+        try {
+          const outStat = await stat(finalVideoFile);
+          if (outStat.size > 0 && outStat.size <= MAX_RAM_VIDEO_BYTES) {
+            const buf = await readFile(finalVideoFile);
+            videoRamCache.set(videoCacheKey, buf);
+          }
+        } catch {}
       }
-      tempFiles.add(file);
-
-      const [convertedFile, { cost }] = await Promise.all([
-        CONVERT_TO_AVC(file),
-        prepareDownloadCharge(ctx, "video", file),
-      ]);
-      tempFiles.add(convertedFile);
 
       const formattedCost = formatMoney(cost, ctx);
 
@@ -500,7 +489,7 @@ export default {
         comments: formatCount(comments),
         shares: formatCount(shares),
         cost: formattedCost,
-        url: URL_VIDEO,
+        url: postUrl,
         showAuthor: true,
         showViews: views !== undefined && views !== null,
         showLikes: likes !== undefined && likes !== null,
@@ -509,35 +498,8 @@ export default {
         loadingText: t("cmd_listo_mi_compa_f240d06d"),
       });
 
-      try {
-        const { AIRich } = await import("baileys/lib/Builders/ai-rich.js");
-        const rich = new AIRich(sock)
-          .setTitle("🎵 TikTok Media // HD Engine")
-          .setFooter(`@${handle} • AVC H.264`);
-        rich.addSection(
-          buildTikTokRichCard({
-            id: String(data.data.id || "N/A"),
-            title,
-            author,
-            handle,
-            views: formatCount(views),
-            likes: formatCount(likes),
-            comments: formatCount(comments),
-            shares: formatCount(shares),
-            duration: durationFmt,
-            music: musicTitle,
-            cost: formattedCost,
-            url: URL_VIDEO,
-            mode: "VIDEO HD",
-            coverUri,
-            avatarUri,
-          }),
-        );
-        await rich.send(from, { quoted: msg });
-      } catch {}
-
       await reply({
-        video: { url: convertedFile },
+        video: { url: finalVideoFile },
         mimetype: "video/mp4",
         fileName: `${safeFileName(title, "tiktok")}.mp4`,
         caption,

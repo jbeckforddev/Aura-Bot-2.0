@@ -1,3 +1,5 @@
+import type { GroupParticipant } from "baileys";
+
 export type UserRole = "user" | "premium" | "mod" | "coowner" | "owner";
 
 export interface DatabaseUserData {
@@ -13,6 +15,7 @@ export interface DatabaseUserData {
   warns?: number;
   aura?: number;
   auraXp?: number;
+  cmdsUsedCount?: number;
   stickerPackName?: string;
   stickerPackAuthor?: string;
   marry?: string | null;
@@ -56,6 +59,7 @@ export interface DatabaseUser {
   self?: number;
   aura?: number;
   auraXp?: number;
+  cmdsUsedCount?: number;
   stickerPackName?: string;
   stickerPackAuthor?: string;
   data?: DatabaseUserData;
@@ -67,11 +71,24 @@ export interface GroupWarnEntry {
   date: string;
 }
 
+export type GroupRanking = "topMsgUsers" | "topCmdUsers";
+export type GroupMemberRankingOrder = "asc" | "desc";
+
+export interface GroupRankingEntry {
+  jid: string;
+  count: number;
+}
+
+export interface GroupRankingPage {
+  entries: (GroupRankingEntry & { username?: string })[];
+  totalPages: number;
+}
+
 export interface DatabaseGroupData {
   videoMutedUsers?: Record<string, number>;
   selfConfigured?: boolean;
   warns?: Record<string, GroupWarnEntry[]>;
-  welcomeMessage?: string;
+  welcomeMessage?: string | null;
   goodbyeMessage?: string | null;
   byeMessage?: string;
   welcome?: boolean | number;
@@ -106,7 +123,7 @@ export interface DatabaseGroup {
   botOn?: number;
   privateMode?: boolean | number;
   adminMode?: boolean | number;
-  welcomeMessage?: string;
+  welcomeMessage?: string | null;
   goodbyeMessage?: string | null;
   byeMessage?: string;
   welcome?: boolean | number;
@@ -115,6 +132,7 @@ export interface DatabaseGroup {
   warnLimit?: number;
   warns?: Record<string, GroupWarnEntry[]>;
   data?: DatabaseGroupData;
+  activity?: Record<string, number>;
   [key: string]: unknown;
 }
 
@@ -163,6 +181,7 @@ export interface DatabaseBot {
 }
 
 export interface UserDbRow {
+  userRowId?: number;
   jid: string | null;
   lid: string | null;
   username: string | null;
@@ -179,6 +198,7 @@ export interface UserDbRow {
   description?: string | null;
   aura_points?: number | null;
   aura_level?: number | null;
+  cmdsUsedCount?: number | null;
   UserLang?: string | null;
   CmdSticker?: string | null;
   LastEconomyDaily?: number | null;
@@ -247,7 +267,17 @@ export interface BotDbRow {
 }
 
 export interface IDatabase {
-  getUser(jid: string): DatabaseUser;
+  getUser(jid: string, knownLid?: string | null): DatabaseUser;
+  recordCommandUse(jid: string, lid?: string, groupJid?: string): void;
+  recordGroupMessage(groupJid: string, jid: string, lid?: string): void;
+  getGroupWeeklyRanking(groupJid: string, ranking: GroupRanking): GroupRankingEntry[];
+  getGroupWeeklyRankingPage(groupJid: string, ranking: GroupRanking, page: number): GroupRankingPage;
+  getGroupWeeklyMemberRankingPage(
+    groupJid: string,
+    participants: readonly Pick<GroupParticipant, "id" | "lid" | "phoneNumber">[],
+    order: GroupMemberRankingOrder,
+    page: number,
+  ): GroupRankingPage;
   setUser(
     jid: string,
     dataObject: Partial<DatabaseUser> & Record<string, unknown>,
@@ -270,6 +300,7 @@ export interface IDatabase {
   deleteBot(jid: string): void;
   invalidateBotDbCache?(key?: string): void;
   getAllUsers(): DatabaseUser[];
+  getUserCount(): number;
   getAllBots(): DatabaseBot[];
   getActiveBots?(): DatabaseBot[];
   hasRoles(jid: string, roles: string[], lid?: string): Record<string, boolean>;

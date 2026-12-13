@@ -1,12 +1,14 @@
 import DataBase from "better-sqlite3";
 import { createWorkerNoticeStore, type WorkerNoticeRoute } from "./workerNotices.ts";
 import { readWorkers, type WorkerState } from "../core/workerEconomy.ts";
-import { mkdirSync, existsSync } from "fs";
+import { mkdirSync, existsSync, statSync } from "fs";
 import { LRUCache } from "lru-cache";
 import "../config.ts";
 import { logInfo } from "../core/logger.ts";
+import { trackCache } from "../core/diagnostics.ts";
 import { resolveBotType } from "../core/botType.ts";
 import { SUPPORTED_LANGUAGES } from "../src/langs/index.ts";
+import { createGroupActivity, GROUP_RANKING_PAGE_SIZE } from "./groupActivity.ts";
 import type {
   IDatabase,
   DatabaseUser,
@@ -16,6 +18,7 @@ import type {
   UserDbRow,
   GroupDbRow,
   BotDbRow,
+  GroupRanking,
 } from "../types/index";
 import type { BotType } from "../core/botType.ts";
 
@@ -79,6 +82,10 @@ const botMemoryCache = new LRUCache<string, DatabaseBot>({
   max: 150,
   ttl: 10 * 60 * 1000,
 });
+
+trackCache("db.userMemoryCache", userMemoryCache);
+trackCache("db.groupMemoryCache", groupMemoryCache);
+trackCache("db.botMemoryCache", botMemoryCache);
 
 export function invalidateUserDbCache(key?: string): void {
   if (key) {
@@ -184,6 +191,8 @@ db_instance.exec(`
     botOnline INTEGER DEFAULT 1,
     prefix TEXT DEFAULT NULL,
     topCmdUsers TEXT DEFAULT '[]',
+    topMsgUsers TEXT DEFAULT '[]',
+    rankingWeek INTEGER,
     userWarns TEXT DEFAULT '{}',
     Muted_Users TEXT DEFAULT '[]',
     catBlocked TEXT DEFAULT '["nsfw"]',
@@ -236,6 +245,7 @@ for (const column of [
   ["description", "TEXT DEFAULT 'Sin descripcion'"],
   ["aura_points", "INTEGER DEFAULT 0"],
   ["aura_level", "INTEGER DEFAULT 1"],
+  ["cmdsUsedCount", "INTEGER DEFAULT 0"],
   ["stickerPackAuthor", "TEXT DEFAULT NULL"],
   ["stickerPackName", "TEXT DEFAULT NULL"],
   ["CmdSticker", "TEXT DEFAULT '{}'"],
@@ -261,6 +271,8 @@ for (const [table, column, definition] of [
   ["groups", "self", "INTEGER DEFAULT 0"],
   ["groups", "onlyAdmin", "INTEGER DEFAULT 0"],
   ["groups", "topCmdUsers", "TEXT DEFAULT '[]'"],
+  ["groups", "topMsgUsers", "TEXT DEFAULT '[]'"],
+  ["groups", "rankingWeek", "INTEGER"],
   ["groups", "userWarns", "TEXT DEFAULT '{}'"],
   ["groups", "catBlocked", "TEXT DEFAULT '[\"nsfw\"]'"],
   ["groups", "Muted_Users", "TEXT DEFAULT '[]'"],
@@ -343,6 +355,7 @@ db_instance.exec(`
   CREATE INDEX IF NOT EXISTS idx_bots_status_type ON bots(status, bot_type);
 `);
 
+const groupActivity = createGroupActivity(db_instance);
 const hierarchy = ["user", "premium", "mod", "coowner", "owner"] as const;
 
 function hasRoleLevel(userRole: string | null | undefined, role: string) {
@@ -357,16 +370,23 @@ function hasRoleLevel(userRole: string | null | undefined, role: string) {
 const groupColumns = db_instance
   .prepare("PRAGMA table_info('groups')")
   .all() as Array<{ name: string }>;
-const hasLegacyTopMsgUsersColumn = groupColumns.some(
-  (column) => column.name.toLowerCase() === "topmsgusers",
-);
 const groupSelectColumns = groupColumns
-  .filter((column) => column.name.toLowerCase() !== "topmsgusers")
+  .filter((column) => !["topmsgusers", "topcmdusers"].includes(column.name.toLowerCase()))
   .map((column) => `"${column.name}"`)
   .join(", ");
 
 const stmts = {
-  getUser: db_instance.prepare("SELECT * FROM users WHERE jid = ?"),
+  countUsers: db_instance.prepare<[], { total: number }>(
+    "SELECT COUNT(*) AS total FROM users",
+  ),
+  getUser: db_instance.prepare<[string], UserDbRow>("SELECT rowid AS userRowId, * FROM users WHERE jid = ?"),
+  recordCommandUse: db_instance.prepare(`
+    UPDATE users SET cmdsUsedCount = COALESCE(cmdsUsedCount, 0) + 1, aura_points = ?, aura_level = ?
+    WHERE rowid = ?
+  `),
+  linkCommandUser: db_instance.prepare(
+    "UPDATE users SET jid = COALESCE(jid, ?), lid = COALESCE(?, lid) WHERE rowid = ?",
+  ),
   insertUser: db_instance.prepare(
     "INSERT OR IGNORE INTO users (jid, lid, username, phone_number, role, is_banned, coins, bank, UserLang, CmdSticker, data, name, marriage_to, genre, birth_date, description, aura_points, aura_level) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ),
@@ -377,13 +397,13 @@ const stmts = {
     `UPDATE users SET ${Object.values(ECONOMY_LAST_COLUMNS).map((column) => `${column} = ?`).join(", ")} WHERE lid = ?`,
   ),
   updateUser: db_instance.prepare(
-    "UPDATE users SET lid = ?, username = ?, phone_number = ?, role = ?, is_banned = ?, coins = ?, bank = ?, UserLang = ?, CmdSticker = ?, data = ?, name = ?, marriage_to = ?, genre = ?, birth_date = ?, description = ?, aura_points = ?, aura_level = ? WHERE jid = ?",
+    "UPDATE users SET lid = ?, username = ?, phone_number = ?, role = ?, is_banned = ?, coins = ?, bank = ?, UserLang = ?, CmdSticker = ?, data = ?, name = ?, marriage_to = ?, genre = ?, birth_date = ?, description = ?, aura_points = COALESCE(?, aura_points), aura_level = COALESCE(?, aura_level) WHERE jid = ?",
   ),
   updateUserByLid: db_instance.prepare(
-    "UPDATE users SET username = ?, phone_number = ?, role = ?, is_banned = ?, coins = ?, bank = ?, UserLang = ?, CmdSticker = ?, data = ?, name = ?, marriage_to = ?, genre = ?, birth_date = ?, description = ?, aura_points = ?, aura_level = ? WHERE lid = ?",
+    "UPDATE users SET username = ?, phone_number = ?, role = ?, is_banned = ?, coins = ?, bank = ?, UserLang = ?, CmdSticker = ?, data = ?, name = ?, marriage_to = ?, genre = ?, birth_date = ?, description = ?, aura_points = COALESCE(?, aura_points), aura_level = COALESCE(?, aura_level) WHERE lid = ?",
   ),
   getAllUsers: db_instance.prepare(
-    `SELECT jid, lid, username, phone_number, role, is_banned, coins, bank, UserLang, CmdSticker, name, marriage_to, genre, birth_date, description, aura_points, aura_level, data, ${Object.values(ECONOMY_LAST_COLUMNS).join(", ")} FROM users`,
+    `SELECT jid, lid, username, phone_number, role, is_banned, coins, bank, UserLang, CmdSticker, name, marriage_to, genre, birth_date, description, aura_points, aura_level, cmdsUsedCount, data, ${Object.values(ECONOMY_LAST_COLUMNS).join(", ")} FROM users`,
   ),
   getUserLang: db_instance.prepare(
     "SELECT jid, lid, UserLang, data FROM users WHERE jid = ?",
@@ -482,25 +502,25 @@ function makeGroupLocaleCacheKey(jid: string | null | undefined): string | null 
 }
 
 function setCachedLocaleValue(
-  cache: LRUCache<string, string | null>,
+  cache: LRUCache<string, string>,
   input: string | null | undefined,
   value: string | null,
   builder: (jid: string | null | undefined) => string | null,
 ) {
   const key = builder(input);
   if (!key) return;
-  cache.set(key, value);
+  cache.set(key, value ?? "");
 }
 
 function getCachedLocaleEntry(
-  cache: LRUCache<string, string | null>,
+  cache: LRUCache<string, string>,
   input: string | null | undefined,
   builder: (jid: string | null | undefined) => string | null,
 ): { found: boolean; value: string | null } {
   const key = builder(input);
   if (!key) return { found: false, value: null };
 
-  if (cache.has(key)) return { found: true, value: cache.get(key) ?? null };
+  if (cache.has(key)) return { found: true, value: cache.get(key) || null };
 
   const normalized = normalizeLocaleCacheKey(input);
   if (!normalized) return { found: false, value: null };
@@ -514,21 +534,24 @@ function getCachedLocaleEntry(
 
   for (const candidate of candidates) {
     if (cache.has(candidate)) {
-      return { found: true, value: cache.get(candidate) ?? null };
+      return { found: true, value: cache.get(candidate) || null };
     }
   }
 
   return { found: false, value: null };
 }
 
-const userLanguageCache = new LRUCache<string, string | null>({
+const userLanguageCache = new LRUCache<string, string>({
   max: 3000,
   ttl: 30 * 60 * 1000,
 });
-const groupLanguageCache = new LRUCache<string, string | null>({
+const groupLanguageCache = new LRUCache<string, string>({
   max: 1000,
   ttl: 60 * 60 * 1000,
 });
+
+trackCache("db.userLanguageCache", userLanguageCache);
+trackCache("db.groupLanguageCache", groupLanguageCache);
 
 export function warmLanguageCaches(): { users: number; groups: number } {
   const groupRows = stmts.getAllGroups.all() as Array<Record<string, unknown>>;
@@ -538,7 +561,7 @@ export function warmLanguageCaches(): { users: number; groups: number } {
       jsonData.groupLang ?? row.GroupLang ?? row.groupLang ?? row.group_lang ?? null,
     );
     const key = makeGroupLocaleCacheKey(String(row.jid ?? row.group_id ?? ""));
-    if (key) groupLanguageCache.set(key, value);
+    if (key) groupLanguageCache.set(key, value ?? "");
   }
 
   return {
@@ -669,35 +692,24 @@ function safeJson<T = Record<string, unknown>>(value: unknown): T {
   }
 }
 
-function clearLegacyTopMessageRankings(): void {
-  const rows = db_instance
-    .prepare(`SELECT jid, data FROM groups WHERE data LIKE '%"topMsgUsers"%'`)
-    .all() as Array<{ jid: string; data: string | null }>;
-  const updateData = db_instance.prepare("UPDATE groups SET data = ? WHERE jid = ?");
-
-  for (const row of rows) {
-    const data = safeJson<Record<string, unknown>>(row.data);
-    if (!Object.prototype.hasOwnProperty.call(data, "topMsgUsers")) continue;
-
-    delete data.topMsgUsers;
-    updateData.run(JSON.stringify(data), row.jid);
-  }
-
-  if (hasLegacyTopMsgUsersColumn) {
-    db_instance.exec(
-      "UPDATE groups SET topMsgUsers = '[]' WHERE topMsgUsers != '[]'",
-    );
-  }
-}
-
 // Migraciones de esquema ejecutadas una sola vez mediante user_version
 const currentDbVersion = Number(
   db_instance.pragma("user_version", { simple: true }) ?? 0,
 );
 if (currentDbVersion < 1) {
-  clearLegacyTopMessageRankings();
   migrateUserProfileColumns();
   db_instance.pragma("user_version = 1");
+}
+if (currentDbVersion < 2) {
+  db_instance.transaction(() => {
+    db_instance.exec(`
+      UPDATE users SET cmdsUsedCount = CAST(json_extract(data, '$.cmdsUsedCount') AS INTEGER)
+      WHERE CASE WHEN json_valid(data) THEN
+        CAST(json_extract(data, '$.cmdsUsedCount') AS INTEGER) > COALESCE(cmdsUsedCount, 0)
+      END
+    `);
+    db_instance.pragma("user_version = 2");
+  })();
 }
 
 function hydrateUserProfile(
@@ -711,7 +723,6 @@ function hydrateUserProfile(
     ["gender", "genre"],
     ["birthDate", "birth_date"],
     ["marriedTo", "marriage_to"],
-    ["level", "aura_level"],
   ] as const;
 
   for (const [key, column] of columns) {
@@ -724,9 +735,11 @@ function hydrateUserProfile(
 
   const auraPoints = row.aura_points;
   if (auraPoints != null) {
-    if (hydrated.aura === undefined) hydrated.aura = Number(auraPoints);
-    if (hydrated.auraXp === undefined) hydrated.auraXp = Number(auraPoints);
+    hydrated.aura = Number(auraPoints);
+    hydrated.auraXp = Number(auraPoints);
   }
+  if (row.aura_level != null) hydrated.level = Number(row.aura_level);
+  if (row.cmdsUsedCount != null) hydrated.cmdsUsedCount = Number(row.cmdsUsedCount);
 
   return hydrated;
 }
@@ -734,15 +747,12 @@ function hydrateUserProfile(
 function getUserProfileValues(
   user: Record<string, unknown>,
   row?: Record<string, unknown>,
+  progress = user,
 ): unknown[] {
   const value = (key: string, column: string, fallback: unknown) =>
     user[key] !== undefined ? user[key] : (row?.[column] ?? fallback);
-  const auraPoints =
-    user.auraXp !== undefined
-      ? user.auraXp
-      : user.aura !== undefined
-        ? user.aura
-        : (row?.aura_points ?? 0);
+  const auraPoints = progress.auraXp ?? progress.aura ?? (row ? null : 0);
+  const auraLevel = progress.level ?? (auraPoints !== null ? getAuraLevel(Number(auraPoints)) : null);
 
   return [
     value("name", "name", null),
@@ -750,9 +760,14 @@ function getUserProfileValues(
     value("gender", "genre", "Unknown"),
     value("birthDate", "birth_date", null),
     value("description", "description", "Sin descripcion"),
-    Number(auraPoints ?? 0),
-    Number(value("level", "aura_level", 1) ?? 1),
+    auraPoints === null ? null : Number(auraPoints),
+    auraLevel === null ? null : Number(auraLevel),
   ];
+}
+
+export function getAuraLevel(points: number): number {
+  const aura = Math.max(0, Number(points) || 0);
+  return Math.max(1, Math.ceil(aura / 100));
 }
 
 function migrateUserProfileColumns(): void {
@@ -894,7 +909,9 @@ const userStmtCache = new Map<
   DataBase.Statement<unknown[], unknown>
 >();
 
-function getUserRows(input: string, lid?: string | null): UserDbRow[] {
+function getUserRows(input: string, lid: string | null | undefined, rolesOnly: true): Pick<UserDbRow, "role">[];
+function getUserRows(input: string, lid?: string | null): UserDbRow[];
+function getUserRows(input: string, lid?: string | null, rolesOnly = false) {
   const rawInput = String(input || "").trim();
   const key = normalizeJid(rawInput);
   const isLid = rawInput.endsWith("@lid");
@@ -911,19 +928,30 @@ function getUserRows(input: string, lid?: string | null): UserDbRow[] {
     values.push(identity, identity);
   };
   if (rawInput) addIdentity(rawInput);
-  if (lid) addIdentity(lid);
+  if (lid && (!rolesOnly || !candidates.includes(lid))) addIdentity(lid);
   for (const candidate of candidates.slice(1)) addIdentity(candidate);
 
   if (conditions.length === 0) return [];
 
   const queryKey = conditions.join(" OR ");
+  // Las comprobaciones de permisos necesitan todos los roles, sin ordenar
+  // ni deserializar el resto de columnas del perfil.
+  if (rolesOnly) {
+    const cacheKey = "roles:" + queryKey;
+    let roles = userStmtCache.get(cacheKey);
+    if (!roles) {
+      roles = db_instance.prepare("SELECT role FROM users WHERE " + queryKey);
+      userStmtCache.set(cacheKey, roles);
+    }
+    return roles.all(...values) as Pick<UserDbRow, "role">[];
+  }
   let stmt = userStmtCache.get(queryKey);
   if (!stmt) {
     const orderBy = conditions
       .map((condition, index) => `WHEN ${condition} THEN ${index}`)
       .join(" ");
     stmt = db_instance.prepare(
-      `SELECT * FROM users WHERE ${queryKey} ORDER BY CASE ${orderBy} ELSE ${conditions.length} END, CASE WHEN jid IS NOT NULL THEN 0 ELSE 1 END`,
+      `SELECT rowid AS userRowId, * FROM users WHERE ${queryKey} ORDER BY CASE ${orderBy} ELSE ${conditions.length} END, CASE WHEN jid IS NOT NULL THEN 0 ELSE 1 END`,
     );
     userStmtCache.set(queryKey, stmt);
   }
@@ -933,25 +961,32 @@ function getUserRows(input: string, lid?: string | null): UserDbRow[] {
 }
 
 function getUserRow(input: string, lid?: string | null): UserDbRow | undefined {
-  return getUserRows(input, lid)[0];
+  return stmts.getUser.get(input.trim()) ?? getUserRows(input, lid)[0];
 }
 
-function getUser(input: string): DatabaseUser {
+function rankingUsername(user: UserDbRow | undefined): string | undefined {
+  const name =
+    user?.username || safeJson<{ pushName?: string } | null>(user?.data)?.pushName;
+  return typeof name === "string" ? name : undefined;
+}
+
+function getUser(input: string, knownLid?: string | null): DatabaseUser {
   const rawInput = String(input || "").trim();
   const key = normalizeJid(rawInput);
   const cached = userMemoryCache.get(rawInput);
   if (cached) {
     return { ...cached, data: { ...cached.data } };
   }
-  const row = getUserRow(rawInput);
+  const row = getUserRow(rawInput, knownLid);
 
   if (!row) {
     const defaultUser: DatabaseUser = {
       jid: rawInput.endsWith("@lid") ? null : `${key}@s.whatsapp.net`,
-      lid: rawInput.endsWith("@lid") ? rawInput : null,
+      lid: rawInput.endsWith("@lid") ? rawInput : knownLid ?? null,
       username: null,
       phone_number: rawInput.endsWith("@lid") ? null : key,
       role: "user",
+      cmdsUsedCount: 0,
       is_banned: 0,
       userLang: null,
       CmdSticker: "{}",
@@ -1007,6 +1042,7 @@ function getUser(input: string): DatabaseUser {
       ? row.phone_number
       : (jsonData.phone_number ?? key)) as string | null,
     role: (row.role ?? jsonData.role ?? "user") as string,
+    cmdsUsedCount: Number(row.cmdsUsedCount ?? jsonData.cmdsUsedCount ?? 0),
     is_banned: Number(row.is_banned ?? jsonData.is_banned ?? 0),
     userLang,
     CmdSticker: String(row.CmdSticker ?? jsonData.CmdSticker ?? "{}"),
@@ -1021,6 +1057,27 @@ function getUser(input: string): DatabaseUser {
   if (result.lid) userMemoryCache.set(result.lid, result);
   return result;
 }
+
+const incrementCommandUse = db_instance.transaction((jid: string, lid?: string, groupJid?: string) => {
+  let user = getUserRow(jid, lid);
+  if (!user) {
+    getUser(jid, lid);
+    user = getUserRow(jid, lid);
+  }
+  if (user?.userRowId === undefined) throw new Error("No se encontró el usuario del comando.");
+
+  const phoneJid = jid.endsWith("@s.whatsapp.net") ? jid : null;
+  if ((!user.jid && phoneJid) || (lid && user.lid !== lid)) {
+    stmts.linkCommandUser.run(phoneJid, lid ?? null, user.userRowId);
+  }
+  const aura = Math.max(0, Number(user.aura_points ?? 0) + 5);
+  stmts.recordCommandUse.run(aura, getAuraLevel(aura), user.userRowId);
+  if (groupJid) {
+    const rankingJid = jid.endsWith("@lid") && user.jid?.includes("@") ? user.jid : jid;
+    groupActivity.record(normalizeJid(groupJid), rankingJid, "topCmdUsers", lid ?? jid);
+  }
+  return user;
+});
 
 function getGroup(jid: string): DatabaseGroup {
   const rawInput = String(jid || "").trim();
@@ -1085,6 +1142,7 @@ function getGroup(jid: string): DatabaseGroup {
     row.data as string | undefined,
   );
   delete jsonData.topMsgUsers;
+  delete jsonData.topCmdUsers;
   const storedMutedUsers = safeJsonArray(
       row.Muted_Users ??
       jsonData.mutedUsers ??
@@ -1335,6 +1393,10 @@ function migrateBotTypes(): void {
   migrate();
 }
 
+const USER_COUNT_TTL = 60_000;
+let userCountCache = 0;
+let userCountExpiresAt = 0;
+
 // A stable incoming message ID prevents duplicate grants across linked sockets.
 export function recordEconomyGrant(operation: string, actor: string, target: string, amount: number): boolean {
   db_instance.exec("CREATE TABLE IF NOT EXISTS EconomyOwnerGrants (operation TEXT PRIMARY KEY, actor TEXT NOT NULL, target TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount > 0), created_at INTEGER NOT NULL)");
@@ -1383,18 +1445,166 @@ export function withEconomyTransaction<T>(jid: string, action: () => T): T {
   }
 }
 
+// Consultas de solo lectura: nunca crear cuentas para participantes desconocidos.
+type RankIdentity = {
+  jid: string | null;
+  lid: string | null;
+  username: string | null;
+  coins: number | null;
+  bank: number | null;
+  data: string | null;
+};
+const byIdentity = db_instance.prepare<[string, string], RankIdentity>(
+  "SELECT jid,lid,username,coins,bank,data FROM users WHERE jid=? OR lid=? ORDER BY rowid LIMIT 1",
+);
+const byPhone = db_instance.prepare<[string], RankIdentity>(
+  "SELECT jid,lid,username,coins,bank,data FROM users WHERE phone_number=? ORDER BY rowid LIMIT 1",
+);
+
+export function findRankingUser(id: string, number: string) {
+  const exact = byIdentity.get(id, id);
+  const row =
+    exact ??
+    (number
+      ? (byPhone.get(number) ??
+        byIdentity.get(number + "@s.whatsapp.net", number + "@lid") ??
+        byIdentity.get(number, number))
+      : undefined);
+  if (!row) return undefined;
+  return { ...row, data: safeJson(row.data) ?? {} };
+}
+
+const auraFilter = `jid IS NOT NULL AND jid != '' AND jid NOT LIKE '%@lid'
+  AND substr(jid,1,instr(replace(jid,':','@') || '@','@')-1) NOT IN (?,?)`;
+const auraCount = db_instance.prepare<[string, string], { total: number }>(
+  "SELECT count(*) AS total FROM users WHERE " + auraFilter,
+);
+const auraPage = db_instance.prepare<
+  [string, string, number, number],
+  {
+    username: string | null;
+    data: string | null;
+    aura: number;
+  }
+>(`SELECT username,data,aura_points AS aura FROM users WHERE rowid IN (
+  SELECT rowid FROM users WHERE ${auraFilter}
+  ORDER BY aura_points DESC, rowid LIMIT ? OFFSET ?
+) ORDER BY aura_points DESC, rowid`);
+
+export function getAuraPage(
+  botNumber: string,
+  botId: string,
+  page: number,
+  size: number,
+) {
+  const total = auraCount.get(botNumber, botId)?.total ?? 0;
+  const offset = (page - 1) * size;
+  const rows =
+    offset >= total
+      ? []
+      : auraPage.all(botNumber, botId, size, offset).map((row) => {
+          const data = safeJson<{
+            username?: string;
+            pushName?: string;
+            aura?: number;
+          } | null>(row.data);
+          return {
+            username:
+              row.username || data?.username || data?.pushName || "Usuario",
+            aura: Number(row.aura ?? data?.aura ?? 0),
+          };
+        });
+  return { total, rows };
+}
+
 export const db: IDatabase = {
+  getUserCount(): number {
+    const now = Date.now();
+    if (now >= userCountExpiresAt) {
+      userCountCache = stmts.countUsers.get()?.total ?? 0;
+      userCountExpiresAt = now + USER_COUNT_TTL;
+    }
+    return userCountCache;
+  },
   getUser,
   getGroup,
   getBot,
   invalidateBotDbCache,
+
+  recordCommandUse(jid, lid, groupJid) {
+    const user = incrementCommandUse.immediate(
+      jid,
+      lid?.endsWith("@lid") ? lid : undefined,
+      groupJid,
+    );
+    invalidateUserDbCache(jid);
+    if (user.jid) invalidateUserDbCache(user.jid);
+    if (user.lid) invalidateUserDbCache(user.lid);
+    if (lid) invalidateUserDbCache(lid);
+  },
+
+  recordGroupMessage(groupJid, jid, lid) {
+    const knownJid = jid.endsWith("@lid") ? getUserRow(jid)?.jid : null;
+    groupActivity.record(
+      normalizeJid(groupJid),
+      knownJid?.includes("@") ? knownJid : jid,
+      "topMsgUsers",
+      lid ?? jid,
+    );
+  },
+
+  getGroupWeeklyRanking(groupJid: string, ranking: GroupRanking) {
+    return groupActivity.getRanking(normalizeJid(groupJid), ranking);
+  },
+
+  getGroupWeeklyRankingPage(groupJid, ranking, page) {
+    const result = groupActivity.getRankingPage(normalizeJid(groupJid), ranking, page);
+    const entries = result.entries.map((entry) => ({
+      ...entry,
+      username: rankingUsername(getUserRow(entry.jid)),
+    }));
+    return { ...result, entries };
+  },
+
+  getGroupWeeklyMemberRankingPage(groupJid, participants, order, page) {
+    const counts = new Map(
+      groupActivity
+        .getMessageCounts(normalizeJid(groupJid))
+        .map(({ jid, count }) => [jid, count]),
+    );
+    const entries = participants
+      .map(({ id, lid, phoneNumber }) => {
+        const user =
+          getUserRow(id, lid) ?? (phoneNumber ? getUserRow(phoneNumber) : undefined);
+        const aliases = new Set([id, lid, phoneNumber, user?.jid, user?.lid]);
+        let count = 0;
+        for (const alias of aliases) {
+          if (alias) count += counts.get(alias) ?? 0;
+        }
+        return { jid: id, count, username: rankingUsername(user) };
+      })
+      .filter(({ count }) => order === "asc" || count > 0)
+      .sort((a, b) =>
+        (order === "asc" ? a.count - b.count : b.count - a.count) ||
+        a.jid.localeCompare(b.jid),
+      );
+    const totalPages = Math.ceil(entries.length / GROUP_RANKING_PAGE_SIZE);
+    if (!Number.isSafeInteger(page) || page < 1 || page > totalPages) {
+      return { entries: [], totalPages };
+    }
+    const offset = (page - 1) * GROUP_RANKING_PAGE_SIZE;
+    return {
+      entries: entries.slice(offset, offset + GROUP_RANKING_PAGE_SIZE),
+      totalPages,
+    };
+  },
 
   setUser(
     jid: string,
     dataObject: Partial<DatabaseUser> & Record<string, unknown>,
   ) {
     const key = normalizeJid(jid);
-    const currentData = getUser(jid);
+    const currentData = getUser(jid, dataObject.lid);
     const merged = { ...currentData, ...dataObject };
     const isLidOnly = String(jid).endsWith("@lid") && !dataObject?.jid;
     const rawJid = isLidOnly
@@ -1421,6 +1631,10 @@ export const db: IDatabase = {
     );
 
     delete payload.data;
+    delete payload.aura;
+    delete payload.auraXp;
+    delete payload.level;
+    delete payload.cmdsUsedCount;
 
     let row = getUserRow(rawJid ?? key, rawLid);
     const coins = Number(
@@ -1486,6 +1700,7 @@ export const db: IDatabase = {
         ...getUserProfileValues(
           merged,
           row as unknown as Record<string, unknown>,
+          dataObject,
         ),
         storedLid,
       );
@@ -1504,6 +1719,7 @@ export const db: IDatabase = {
         ...getUserProfileValues(
           merged,
           row as unknown as Record<string, unknown>,
+          dataObject,
         ),
         row.jid ?? key,
       );
@@ -1549,8 +1765,10 @@ export const db: IDatabase = {
 
     delete payload.data;
     delete (payload as Record<string, unknown>).topMsgUsers;
+    delete (payload as Record<string, unknown>).topCmdUsers;
 
     const row = stmts.getGroup.get(key) as Record<string, unknown> | undefined;
+    if (row?.rankingWeek === null) groupActivity.getRanking(key, "topMsgUsers");
     const nextGroupLang = normalizeLocale(
       Object.prototype.hasOwnProperty.call(dataObject, "groupLang")
         ? dataObject.groupLang
@@ -1573,11 +1791,7 @@ export const db: IDatabase = {
           Array.isArray(merged.catBlocked) ? merged.catBlocked : ["nsfw"],
         ),
         JSON.stringify(mutedUsers),
-        normalizeLocale(
-          Object.prototype.hasOwnProperty.call(dataObject, "groupLang")
-            ? dataObject.groupLang
-            : (merged.groupLang ?? row?.GroupLang ?? payload.groupLang ?? null),
-        ),
+        nextGroupLang,
         JSON.stringify(payload),
       );
       refreshGroupLanguageCache(jid, nextGroupLang);
@@ -1790,6 +2004,7 @@ export const db: IDatabase = {
         phone_number: (row.phone_number ?? jsonData.phone_number ?? row.jid) as
           string | null,
         role: (row.role ?? jsonData.role ?? "user") as string,
+        cmdsUsedCount: Number(row.cmdsUsedCount ?? jsonData.cmdsUsedCount ?? 0),
         is_banned: Number(row.is_banned ?? jsonData.is_banned ?? 0),
         coins,
         bank,
@@ -1852,7 +2067,7 @@ export const db: IDatabase = {
   },
 
   hasRoles(jid: string, roles: string[], lid?: string) {
-    const users = getUserRows(jid, lid);
+    const users = getUserRows(jid, lid, true);
     return Object.fromEntries(
       roles.map((role) => [
         role,
@@ -1864,7 +2079,7 @@ export const db: IDatabase = {
   },
 
   hasRole(jid: string, role: string, lid?: string) {
-    const users = getUserRows(jid, lid);
+    const users = getUserRows(jid, lid, true);
     return users.length === 0
       ? hasRoleLevel("user", role)
       : users.some((user) => hasRoleLevel(user.role, role));
@@ -1963,7 +2178,7 @@ export const db: IDatabase = {
           userLangValue,
           String(current.CmdSticker ?? "{}"),
           JSON.stringify(payload),
-          ...getUserProfileValues(payload, current as unknown as Record<string, unknown>),
+          ...getUserProfileValues(payload, current as unknown as Record<string, unknown>, {}),
           lid,
         );
       } else if (current.jid) {
@@ -1978,7 +2193,7 @@ export const db: IDatabase = {
           userLangValue,
           String(current.CmdSticker ?? "{}"),
           JSON.stringify(payload),
-          ...getUserProfileValues(payload, current as unknown as Record<string, unknown>),
+          ...getUserProfileValues(payload, current as unknown as Record<string, unknown>, {}),
           current.jid,
         );
       }
@@ -2007,6 +2222,42 @@ export function checkpointDb(mode: "PASSIVE" | "TRUNCATE" | "RESTART" = "TRUNCAT
     } catch {
       logInfo("Base de Datos Ocupada", "error");
     }
+  }
+}
+
+export interface DatabaseStats {
+  path: string;
+  mainBytes: number;
+  walBytes: number;
+  shmBytes: number;
+  pageCount: number;
+  pageSize: number;
+  journalMode: string;
+}
+
+export function getDatabaseStats(): DatabaseStats | null {
+  try {
+    const mainPath = `${DATA_BASE_DIR}/Aura.db`;
+    const sizeOf = (file: string): number => {
+      try {
+        return statSync(file).size;
+      } catch {
+        return 0;
+      }
+    };
+    return {
+      path: mainPath,
+      mainBytes: sizeOf(mainPath),
+      walBytes: sizeOf(`${mainPath}-wal`),
+      shmBytes: sizeOf(`${mainPath}-shm`),
+      pageCount: Number(db_instance.pragma("page_count", { simple: true })) || 0,
+      pageSize: Number(db_instance.pragma("page_size", { simple: true })) || 0,
+      journalMode: String(
+        db_instance.pragma("journal_mode", { simple: true }) || "unknown",
+      ),
+    };
+  } catch {
+    return null;
   }
 }
 
