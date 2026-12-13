@@ -142,8 +142,8 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
           "┃ Estado: "+(free===0?"Ocupado":free===variants.length?"Disponible":"Parcialmente ocupado"),
           "╰━━━━━━━━━━━━⬣",
           "╭〔 𝐕𝐀𝐑𝐈𝐀𝐍𝐓𝐄𝐒 〕⬣",
-          // Rarity and value are currently character-level properties in the catalog.
-          ...display.map(v=>"┃ #"+v.id+" · "+c.rarity+" · "+cardValue+" · "+(v.owner?"Ocupada por "+tag(v.owner.user_id)+(v.owner.legacy?" (propiedad antigua)":""):"Libre")),
+          // Shared rarity, type and value are already displayed in the character header.
+          ...display.map(v=>"┃ #"+v.id+" · "+(v.owner?"Ocupada por "+tag(v.owner.user_id)+(v.owner.legacy?" (propiedad antigua)":""):"Libre")),
           ...(action==="wimage"&&image===null&&chosen?["┃ Imagen de muestra: #"+chosen.id,"┃ Ver otra: "+suffix(ctx,"vw")+" "+c.name+" #ID"]:[]),
           ...(c.name==="Sakura Miku"?["┃ Art by KEI © Crypton Future Media, INC. www.piapro.net"]:[]),
           "╰━━━━━━━━━━━━⬣",
