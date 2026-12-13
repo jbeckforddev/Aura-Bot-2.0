@@ -107,17 +107,52 @@ export default {
     const prefix=ctx.usedPrefix||ctx.prefix||".";
     const [action="",kind="",upgrade=""]=ctx.args.map(x=>x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""));
     if(!["info","comprar","mejorar","cobrar","canjear"].includes(action)){
-      return ctx.reply(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
-        prefix+"worker info",prefix+"worker comprar <tipo>",prefix+"worker mejorar <tipo> <mejora>",prefix+"worker cobrar",prefix+"worker canjear",
-        ...Object.keys(WORKERS).filter(isKind).map(k=>WORKERS[k].label+" ("+k+"): "+formatMoney(WORKERS[k].cost,ctx)+" · "+rewardText(k,newWorker(k,Date.now()),ctx)+" por ciclo"),
-        "Comprar otra vez: sube el nivel general (1–10).",
-        "Mejoras independientes: velocidad · produccion · seguridad (0–5)",
-        "Velocidad: "+SPEED_REDUCTIONS.slice(1).map((v,i)=>(i+1)+"/5: -"+v+"%").join(" · "),
-        "Minero al máximo: -66.67% · 8h por ciclo.",
-        "Bono progresivo de nivel y producción: hasta x3.",
-        ...Object.values(WORKERS).map(w=>w.label+" · Ciclo base: "+remaining(w.minutes*60000)),
-        "Explorador: pases para sorteos gacha; reclama con claim."
-      ]));
+      const section=(title:string,lines:string[])=>["╭〔 "+title+" 〕⬣",...lines.map(line=>line?"┃ "+line:"┃"),"╰━━━━━━━━━━━━⬣"].join("\n");
+      const blocks=[
+        "╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ 𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒\n╰━━━━━━━━━━━━⬣",
+        section("📖 𝐂𝐎𝐌𝐀𝐍𝐃𝐎𝐒",[
+          "*"+prefix+"worker info*","_Consulta tus trabajadores._","",
+          "*"+prefix+"worker comprar <tipo>*","_Contrata o sube de nivel._","",
+          "*"+prefix+"worker mejorar <tipo> <mejora>*","_Mejora sus atributos._","",
+          "*"+prefix+"worker cobrar*","_Recoge tus recompensas._","",
+          "*"+prefix+"worker canjear*","_Usa un pase Gacha._"
+        ]),
+        ...Object.keys(WORKERS).filter(isKind).map(k=>{
+          const def=WORKERS[k];
+          const initial=newWorker(k,Date.now());
+          const max={...initial,level:MAX_LEVEL,velocidad:5,produccion:5,seguridad:5};
+          return section(def.label.toUpperCase(),[
+            "💳 Precio: "+formatMoney(def.cost,ctx),"",
+            "*Inicial*",
+            rewardText(k,initial,ctx),
+            "⏳ Cada "+remaining(interval(k,initial)),"",
+            "*Al máximo*",
+            rewardText(k,max,ctx),
+            "⏳ Cada "+remaining(interval(k,max))
+          ]);
+        }),
+        section("📈 𝐌𝐄𝐉𝐎𝐑𝐀𝐒",[
+          "⭐ Nivel general: 1–"+MAX_LEVEL,
+          "_Compra nuevamente el trabajador para subir de nivel._","",
+          "⚡ Velocidad: 0–5",
+          "_Reduce el tiempo entre pagos._",
+          "1/5: -14% · 2/5: -28%",
+          "3/5: -42% · 4/5: -51%",
+          "5/5: -60% (minero: -66.67%)","",
+          "💰 Producción: 0–5",
+          "_Aumenta la recompensa._","",
+          "🛡️ Seguridad: 0–5",
+          "_Recupera la merma inicial._","",
+          "Bono de nivel y producción: hasta x3."
+        ]),
+        section("🎴 𝐆𝐀𝐂𝐇𝐀",[
+          "Pases acumulables: "+MAX_TICKETS,
+          "Canjea con "+prefix+"worker canjear",
+          "Reclama con "+prefix+"claim si está disponible."
+        ]),
+        "╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"
+      ];
+      return ctx.reply(blocks.join("\n\n"));
     }
     if(action==="canjear") {
       const group=ctx.db.getGroup(ctx.from);
