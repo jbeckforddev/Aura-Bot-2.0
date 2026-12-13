@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { jidNormalizedUser } from "baileys";
 import { hasGachaDraw, saveGachaDraw } from "../../database/gachaDB.ts";
 import type { CommandContext } from "../../types/index.d.ts";
 import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/economyRuntime.ts";
-import { withEconomyTransaction, recordWorkerOperation } from "../../database/AuraDB.ts";
+import { withEconomyTransaction, recordWorkerOperation, syncWorkerNotices } from "../../database/AuraDB.ts";
 import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
 import { sendWorkerPreview, sendWorkerCarousel, type WorkerCard } from "../../core/workerCarousel.ts";
@@ -17,7 +18,12 @@ const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:C
   }
 };
 const frame=(title:string,lines:string[])=>["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ "+title,"╰━━━━━━━━━━━━⬣",...lines.map(x=>x?"┃ "+x:"┃"),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
-function remaining(ms:number){const m=Math.max(0,Math.ceil(ms/60000));return Math.floor(m/60)+"h "+m%60+"m";}
+function remaining(ms:number){const m=Math.max(0,Math.ceil(ms/60000));return (m>=60?Math.floor(m/60)+"h ":"")+m%60+"m";}
+function syncNotices(ctx:CommandContext,state:ReturnType<typeof readWorkers>,now:number,enabled?:boolean){
+  const bot=jidNormalizedUser(ctx.sock?.user?.id||ctx.botJid||"");
+  if(!ctx.isGroup||!bot)return;
+  syncWorkerNotices(ctx.sender,{recipient:ctx.sender,group:ctx.from,bot,prefix:ctx.usedPrefix||ctx.prefix||"."},state,now,enabled);
+}
 function receipt(ctx:CommandContext,p:WorkerPending):boolean {
   return Boolean(p.messageId&&hasGachaDraw(p.group,p.messageId,p.userId||ctx.sender));
 }
@@ -26,7 +32,7 @@ function editReservation(ctx:CommandContext,token:string,edit:(state:ReturnType<
     const user=economyUser(ctx),state=readWorkers(user.workerEconomy);
     if(state.pending?.token!==token) return false;
     const result=edit(state);
-    if(result) saveEconomy(ctx,ctx.sender,{...user,workerEconomy:state});
+    if(result){saveEconomy(ctx,ctx.sender,{...user,workerEconomy:state});syncNotices(ctx,state,Date.now());}
     return result;
   });
 }
@@ -95,6 +101,7 @@ function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string){
     if(!Number.isSafeInteger(balance)||balance<0) throw new Error("Saldo fuera de rango.");
     saveEconomy(ctx,ctx.sender,{...user,bolsillo:balance,coins:balance,workerEconomy:state});
     if(payout.xp>0) addEconomyXp(ctx.sender,payout.xp);
+    syncNotices(ctx,state,now);
     return {duplicate:false as const,state,payout,balance,note,token,now};
   });
 }
@@ -115,13 +122,22 @@ export default {
       return ctx.reply(text);
     };
     if(!ctx.isGroup)return respond(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",["Disponible en grupos."]));
+    if(action==="avisos"){
+      if(ctx.args.length!==2||!["on","off"].includes(kind))return respond(frame("𝐀𝐕𝐈𝐒𝐎𝐒",["Uso: "+prefix+"worker avisos on/off"]));
+      try{
+        withEconomyTransaction(ctx.sender,()=>syncNotices(ctx,readWorkers(economyUser(ctx).workerEconomy),Date.now(),kind==="on"));
+        return respond(frame("𝐀𝐕𝐈𝐒𝐎𝐒",[kind==="on"?"Activados en este grupo.":"Desactivados."]));
+      }catch(error){console.error("[worker-avisos]",error);return respond(frame("𝐀𝐕𝐈𝐒𝐎𝐒",["No se pudo guardar la configuración."]));}
+    }
     if(!["info","comprar","mejorar","cobrar","canjear"].includes(action)){
+      if(!action){try{withEconomyTransaction(ctx.sender,()=>syncNotices(ctx,readWorkers(economyUser(ctx).workerEconomy),Date.now()));}catch(error){console.warn("[worker-avisos]",error);}}
       return respond(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
         "*"+prefix+"worker info [tipo|texto]* · Ver trabajadores",
         "*"+prefix+"worker comprar <tipo>* · Contratar/subir nivel",
         "*"+prefix+"worker mejorar [tipo|texto] [mejora]* · Ver/aplicar mejoras",
         "*"+prefix+"worker cobrar* · Recoger ganancias",
         "*"+prefix+"worker canjear* · Usar pase Gacha",
+        "*"+prefix+"worker avisos on/off* · Notificaciones",
         "",
         "Tipos: minero, hacker, recolector, explorador.",
         "Mejoras: velocidad, produccion, seguridad."
@@ -161,6 +177,13 @@ export default {
       if(payout.tickets) activity.push("🎟️ +"+payout.tickets+" pases");
       if(!overview){
         if(!activity.length) activity.push(action==="cobrar"?"No hay recompensas pendientes.":"Sin cambios.");
+        if(action==="cobrar"){
+          activity.push("","*Próximos pagos*");
+          for(const k of Object.keys(WORKERS).filter(isKind)){
+            const w=state.roster[k];
+            activity.push(WORKERS[k].label+": "+(w?remaining(w.next-now)+(k==="explorador"&&state.tickets+(state.pending?1:0)>=MAX_TICKETS?" · Pases llenos":""):"Sin contratar"));
+          }
+        }
         if(action==="comprar"||action==="mejorar"||payout.coins)activity.push("Saldo: "+formatMoney(balance,ctx));
         return respond(frame(action==="cobrar"?"𝐂𝐎𝐁𝐑𝐎":action==="comprar"?"𝐂𝐎𝐌𝐏𝐑𝐀":action==="mejorar"?"𝐌𝐄𝐉𝐎𝐑𝐀":"𝐆𝐀𝐂𝐇𝐀",activity));
       }

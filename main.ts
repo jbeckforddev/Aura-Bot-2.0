@@ -25,6 +25,7 @@ import {
 import { loadPlugins, watchPlugins } from "./core/cmdLoader.ts";
 import * as AuraDB from "./database/AuraDB.ts";
 import { flushPendingContacts } from "./handler.ts";
+import { startWorkerNoticeMonitor } from "./core/workerNoticeMonitor.ts";
 const TMP_DIR = path.resolve("./cache");
 
 if (!fs.existsSync(TMP_DIR)) fs.mkdirSync(TMP_DIR, { recursive: true });
@@ -81,11 +82,13 @@ const maintenanceInterval = setInterval(runMemoryMaintenance, 5 * 60 * 1000);
 maintenanceInterval.unref?.();
 
 
+let stopWorkerNotices:(()=>void)|undefined;
 let isShuttingDown = false;
 
 function handleShutdown(signal: string) {
   if (isShuttingDown) return;
   isShuttingDown = true;
+  stopWorkerNotices?.();
   try {
     logInfo(`Señal ${signal} recibida. Guardando base de datos...`, "alert");
     flushPendingContacts();
@@ -128,6 +131,7 @@ async function mainBot() {
 
   logInfo("Inicializando bot principal...");
   watchPlugins();
+  stopWorkerNotices=startWorkerNoticeMonitor();
 
   const instanceRole = (process.env.INSTANCE_ROLE || "").trim().toLowerCase();
   const shouldStartMainBot = instanceRole !== "sub" && instanceRole !== "subs";
