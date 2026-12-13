@@ -1,3 +1,4 @@
+import { MessageWindow } from "./core/messageWindow.ts";
 import { workerButtonCommand } from "./core/workerButtonCommand.ts";
 import { downloads } from "./core/downloadSlots.ts";
 import { cleanJid, findParticipant } from "./core/participantIndex.ts";
@@ -176,10 +177,7 @@ export const GROUP_METADATA_CACHE = new LRUCache<string, GroupMetadata>({
   ttl: 60 * 60 * 1000,
 });
 
-const processedGroupMessages = new LRUCache<string, true>({
-  max: 50_000,
-  ttl: 2 * 60 * 1000,
-});
+const processedGroupMessages = new MessageWindow(50_000);
 
 const CONTACT_METADATA_CACHE = new LRUCache<string, ContactMetadata>({
   max: 10_000,
@@ -630,7 +628,7 @@ async function handleMessageInternal(
       return;
     }
     if (groupMessageKey && !groupData?.primaryBot) {
-      processedGroupMessages.set(groupMessageKey, true);
+      processedGroupMessages.add(groupMessageKey);
     }
     const participantRaw = isGroup
       ? msg.key?.participant || msg.participant || ""
@@ -807,7 +805,7 @@ async function handleMessageInternal(
 
     if (groupMessageKey && groupData?.primaryBot) {
       if (processedGroupMessages.has(groupMessageKey)) return;
-      processedGroupMessages.set(groupMessageKey, true);
+      processedGroupMessages.add(groupMessageKey);
     }
 
     let groupName = "";
@@ -1296,6 +1294,7 @@ async function handleMessageInternal(
       text,
       rawText,
       usedPrefix,
+      prefix: usedPrefix ?? prefixes[0] ?? ".",
       modPrefix,
       isOwner,
       canGrantGlobalCoins: cmdName === "addcoins" && canGrantGlobalCoins(senderRoles.owner),
@@ -1306,6 +1305,7 @@ async function handleMessageInternal(
       isBotAdmin,
       isBotUser,
       resolveLid: (lidJid: string) => resolveLid(lidJid, groupMeta, sock),
+      clearGroupCache: () => GROUP_METADATA_CACHE.delete(from),
       clearGROUP_METADATA_CACHE: () => GROUP_METADATA_CACHE.delete(from),
       reply: async (content: ReplyContent) => {
         const sendable =

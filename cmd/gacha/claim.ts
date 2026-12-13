@@ -59,7 +59,7 @@ export default {
 			return reject(t("gacha_claim_expired"));
 		}
 
-		if (result.status === "already_owned" && result.owner) {
+		if (result.status === "already_owned") {
 			const ownerJid = result.owner.user_id;
 			return reject({
 				text: t("gacha_claim_already_owned", {

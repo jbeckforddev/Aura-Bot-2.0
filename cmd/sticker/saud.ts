@@ -1,3 +1,4 @@
+import { mediaCaches } from '../../core/mediaCache.ts'
 import {
 	prepareWAMessageMedia,
 	proto,
@@ -40,9 +41,11 @@ interface CacheEntry<T> {
 
 const g = globalThis as any
 const sesiones: Map<string, AudioStickerSession> = (globalThis.__audioStickerSessions ??= new Map<string, AudioStickerSession>())
-const bufferCache: Map<string, CacheEntry<Buffer>> = (g.__audioStickerBufferCache ??= new Map())
-const webpCache: Map<string, CacheEntry<Buffer>> = (g.__audioStickerWebpCache ??= new Map())
-const oggCache: Map<string, CacheEntry<Buffer>> = (g.__audioStickerOggCache ??= new Map())
+for (const key of ['__audioStickerBufferCache', '__audioStickerWebpCache', '__audioStickerOggCache']) {
+	g[key]?.clear()
+	delete g[key]
+}
+const { original: bufferCache, webp: webpCache, ogg: oggCache } = mediaCaches
 const userMetaCache: Map<string, CacheEntry<{ packname: string; author: string }>> = (g.__audioStickerUserCache ??= new Map())
 
 function cacheGet<T>(map: Map<string, CacheEntry<T>>, key: string): T | null {
@@ -358,7 +361,7 @@ async function descargarBuffer(
 
 	const cacheKey = getMediaCacheKey(nodo, info)
 	if (cacheKey) {
-		const cached = cacheGet(bufferCache, cacheKey)
+		const cached = bufferCache.get(cacheKey)
 		if (cached) return cached
 	}
 
@@ -440,7 +443,7 @@ async function descargarBuffer(
 	}
 
 	if (result && cacheKey) {
-		cacheSet(bufferCache, cacheKey, result)
+		bufferCache.set(cacheKey, result)
 	}
 
 	return result
@@ -465,7 +468,7 @@ async function convertirOggConCache(buffer: Buffer, segundosAlternativos = 0) {
 			: 5
 
 	const key = `${hashBuffer(buffer)}:${duracionComun}`
-	const cached = cacheGet(oggCache, key)
+	const cached = oggCache.get(key)
 	if (cached) {
 		return { oggBuffer: cached, duracionComun }
 	}
@@ -476,7 +479,7 @@ async function convertirOggConCache(buffer: Buffer, segundosAlternativos = 0) {
 	}
 
 	if (isValidOgg(oggBuffer)) {
-		cacheSet(oggCache, key, oggBuffer)
+		oggCache.set(key, oggBuffer)
 	}
 
 	return { oggBuffer, duracionComun }
@@ -848,10 +851,10 @@ const handler = async (m: AudioStickerCommandMessage, options: AudioStickerComma
 			throw new Error('No se pudo descargar el archivo de imagen o video.')
 		}
 
-		const { packname, author } = obtenerMetadataUsuario(db, m.sender, m.pushName)
+		const { packname, author } = obtenerMetadataUsuario(db, m.sender, m.pushName ?? undefined)
 
 		const visualKey = `${hashBuffer(datosVisuales)}:${esVideo ? duracionVideo : 0}`
-		let stickerSinMetadata = cacheGet(webpCache, visualKey)
+		let stickerSinMetadata = webpCache.get(visualKey)
 
 		if (!stickerSinMetadata) {
 			stickerSinMetadata =
@@ -866,7 +869,7 @@ const handler = async (m: AudioStickerCommandMessage, options: AudioStickerComma
 							: undefined
 					)
 			if (isWebp(stickerSinMetadata)) {
-				cacheSet(webpCache, visualKey, stickerSinMetadata)
+				webpCache.set(visualKey, stickerSinMetadata)
 			}
 		}
 

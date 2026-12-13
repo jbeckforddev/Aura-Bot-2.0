@@ -235,7 +235,6 @@ function extractVideoTarget(msg: WAMessage, remoteJid: string): WAMessage | null
   const ctxInfo =
     direct.extendedTextMessage?.contextInfo ||
     direct.imageMessage?.contextInfo ||
-    direct.videoMessage?.contextInfo ||
     direct.documentMessage?.contextInfo ||
     msg.message?.extendedTextMessage?.contextInfo;
 

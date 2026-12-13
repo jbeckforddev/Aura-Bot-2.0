@@ -1,3 +1,4 @@
+import { mediaCacheStats } from "../../core/mediaCache.ts";
 import { downloads } from "../../core/downloadSlots.ts";
 import type { CommandContext } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
@@ -150,6 +151,10 @@ export default {
       `╰─────────────────────`,
       ``,
       `╭─〔 🗃️ *CACHÉS EN MEMORIA (entradas)* 〕`,
+      ...mediaCacheStats().map(
+        ({ name, entries, bytes, limit }) =>
+          `┃ ${name}: ${entries} · ${toMB(bytes)}/${toMB(limit)} MiB`,
+      ),
       ...cacheLines,
       `╰─────────────────────`,
       `╭─〔 📲 *BAILEYS · entradas / sockets medidos* 〕`,

@@ -75,10 +75,12 @@ const detectedThreads =
     ? os.availableParallelism()
     : os.cpus().length || 4);
 
-sharp.concurrency(Math.max(2, Math.min(8, Math.floor(detectedThreads / 2))));
-sharp.cache({ memory: 256, files: 40, items: 500 });
+// Shared by all sockets, including parallel sticker requests.
+const mediaThreads = Math.max(1, Math.min(2, Math.floor(detectedThreads / 2)));
+sharp.concurrency(mediaThreads);
+sharp.cache({ memory: 32, files: 10, items: 64 });
 
-const fallbackCpuSlot = createLocalSemaphore(Math.max(2, detectedThreads - 2));
+const fallbackCpuSlot = createLocalSemaphore(mediaThreads);
 const fallbackGpuSlot = createLocalSemaphore(3);
 
 function getHwProfile(): AuraHardwareProfile {
@@ -275,9 +277,10 @@ export async function toSticker(
           "-loglevel",
           "error",
           "-y",
-          ...(useCuda ? ["-hwaccel", "cuda"] : ["-threads", "0"]),
+          ...(useCuda ? ["-hwaccel", "cuda"] : ["-threads", String(mediaThreads)]),
           "-i",
           inputPath,
+          "-filter_threads", String(mediaThreads),
           "-vf",
           filter,
           "-c:v",
@@ -668,9 +671,10 @@ export async function toStickerWithEffects(
           "-loglevel",
           "error",
           "-y",
-          ...(useCuda ? ["-hwaccel", "cuda"] : ["-threads", "0"]),
+          ...(useCuda ? ["-hwaccel", "cuda"] : ["-threads", String(mediaThreads)]),
           "-i",
           inputPath,
+          "-filter_threads", String(mediaThreads),
           "-vf",
           filter,
           "-c:v",

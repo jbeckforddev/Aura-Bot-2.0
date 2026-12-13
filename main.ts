@@ -102,7 +102,7 @@ async function probeHardware(): Promise<HardwareProfile> {
   }
 
   const maxGpuJobs = cuda || h264Nvenc ? 3 : 0;
-  const maxCpuJobs = Math.max(2, cpuThreads - 2);
+  const maxCpuJobs = Math.min(2, Math.max(1, cpuThreads - 1));
 
   const profile: HardwareProfile = {
     cpuThreads,
