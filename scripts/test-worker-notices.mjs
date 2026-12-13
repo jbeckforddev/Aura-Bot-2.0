@@ -12,13 +12,14 @@ test("notice planning is read-only and matches actual collection across cycles",
   const s=readWorkers(null);for(const k of ["minero","hacker","recolector","explorador"])s.roster[k]=newWorker(k,now);
   const snapshot=JSON.stringify(s);
   let p=planWorkerNotices(s,now);assert.equal(p.due,s.roster.recolector.next);assert.equal(p.notices.length,0);
-  p=planWorkerNotices(s,s.roster.recolector.next,p.marks);assert.equal(p.notices[0].amount,8);
+  p=planWorkerNotices(s,s.roster.recolector.next,p.marks);assert.equal(p.notices.length,0);
   assert.equal(planWorkerNotices(s,s.roster.recolector.next,p.marks).notices.length,0);
   const far=now+100*86400000;
   const all=planWorkerNotices(s,far);
-  assert.equal(all.due,null);assert.equal(JSON.stringify(s),snapshot);
+  assert.equal(all.due,far+5*60000);assert.equal(JSON.stringify(s),snapshot);
   const paid=settleWorkers(readWorkers(JSON.parse(snapshot)),far);
-  assert.deepEqual(Object.fromEntries(all.notices.map(n=>[n.kind,n.available])),{minero:paid.coins,hacker:paid.xp,recolector:paid.materials,explorador:paid.tickets});
+  assert.deepEqual(Object.fromEntries(all.notices.map(n=>[n.kind,n.available])),{minero:paid.coins,hacker:paid.xp,explorador:paid.tickets});
+  assert.equal(paid.characters,MAX_CYCLES);
   assert.equal(planWorkerNotices(s,far,all.marks).notices.length,0);
 });
 test("full pass inventory and reservations suppress false notices",()=>{
@@ -51,4 +52,20 @@ test("SQLite claims survive two connections, collection, opt-out and identity mi
     assert.equal(two.due([route.bot],next).length,0);
     const fresh=s.roster.minero.next;assert.equal(two.claim(two.due([route.bot],fresh)[0],fresh)[0].amount,4800);
   }finally{a.close();b.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test("disabling notices does not disable automatic collector delivery scheduling",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"aura-collector-"));const db=new Database(join(dir,"test.db"));
+  try{
+    const s=readWorkers(null);s.roster.recolector=newWorker("recolector",now);
+    const owner="123@lid",route={recipient:owner,group:"100@g.us",bot:"2@s.whatsapp.net",prefix:"."};
+    const store=createWorkerNoticeStore(db,()=>({owner,state:s,identities:[owner],banned:false}));
+    store.sync(owner,route,s,now,false);
+    const due=s.roster.recolector.next,[row]=store.due([route.bot],due);
+    assert.equal(row.enabled,0);assert.ok(store.isCurrent(row));
+    settleWorkers(s,due,true);
+    assert.deepEqual(store.claim(row,due),[]);
+    assert.equal(store.due([route.bot],due).length,0);
+    assert.equal(store.due([route.bot],due+5*60000).length,1);
+  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
