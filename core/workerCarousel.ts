@@ -14,7 +14,8 @@ type Cached={expires:number;media:proto.Message.IImageMessage};
 const cache=new Map<string,Cached>();
 const inflight=new Map<string,Promise<proto.Message.IImageMessage|undefined>>();
 const TTL=6*60*60*1000;
-async function workerMedia(ctx:CommandContext,kind:PreviewCard["kind"],preview=true){
+type WorkerPreviewContext=Pick<CommandContext,"sock"|"from">&Partial<Pick<CommandContext,"msg">>;
+async function workerMedia(ctx:WorkerPreviewContext,kind:PreviewCard["kind"],preview=true){
   const key=kind+":"+(preview?"thumbnail-link":"image");
   const hit=cache.get(key);
   if(hit&&hit.expires>Date.now())return hit.media;
@@ -32,7 +33,7 @@ async function workerMedia(ctx:CommandContext,kind:PreviewCard["kind"],preview=t
   try{return await job;}finally{inflight.delete(key);}
 }
 function timestamp(ts:unknown){return typeof ts==="object"&&ts!==null&&"low" in ts?Number((ts as {low?:number}).low||0):Number(ts||0);}
-export function buildWorkerPreview(card:PreviewCard,text:string,media:proto.Message.IImageMessage):proto.IMessage{
+export function buildWorkerPreview(card:PreviewCard,text:string,media:proto.Message.IImageMessage,mentions:readonly string[]=[]):proto.IMessage{
     const url="https://api.aetheryx.xyz/";
     return {extendedTextMessage:{
       text:text+"\n"+url,matchedText:url,canonicalUrl:url,
@@ -40,15 +41,16 @@ export function buildWorkerPreview(card:PreviewCard,text:string,media:proto.Mess
       jpegThumbnail:media.jpegThumbnail,thumbnailDirectPath:media.directPath,
       thumbnailSha256:media.fileSha256,thumbnailEncSha256:media.fileEncSha256,
       mediaKey:media.mediaKey,mediaKeyTimestamp:timestamp(media.mediaKeyTimestamp),
-      thumbnailHeight:media.height||320,thumbnailWidth:media.width||960,inviteLinkGroupTypeV2:0
+      thumbnailHeight:media.height||320,thumbnailWidth:media.width||960,inviteLinkGroupTypeV2:0,
+      ...(mentions.length?{contextInfo:{mentionedJid:[...mentions]}}:{})
     }} as proto.IMessage;
 }
-export async function sendWorkerPreview(ctx:CommandContext,card:PreviewCard,text:string):Promise<boolean>{
+export async function sendWorkerPreview(ctx:WorkerPreviewContext,card:PreviewCard,text:string,mentions:readonly string[]=[]):Promise<boolean>{
   if(!ctx.sock.user?.id||typeof ctx.sock.relayMessage!=="function")return false;
   try{
     const media=await workerMedia(ctx,card.kind);if(!media)return false;
-    const content=buildWorkerPreview(card,text,media);
-    const message=generateWAMessageFromContent(ctx.from,content,{userJid:ctx.sock.user.id,quoted:ctx.msg as WAMessage});
+    const content=buildWorkerPreview(card,text,media,mentions);
+    const message=generateWAMessageFromContent(ctx.from,content,{userJid:ctx.sock.user.id,...(ctx.msg?{quoted:ctx.msg as WAMessage}:{})});
     if(!message.message||!message.key.id)return false;
     await ctx.sock.relayMessage(ctx.from,message.message,{messageId:message.key.id});
     return true;
