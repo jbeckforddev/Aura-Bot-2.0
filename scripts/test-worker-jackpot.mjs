@@ -24,7 +24,7 @@ test("HMAC uses exact threshold and only 3, 4 or 5 on a winning cycle",()=>{
   assert.ok(count>0);
 });
 test("all professions: notice and payout agree, stable on restart and speed upgrades",()=>{
-  for(const [kind,unit,key] of [["minero",4800,"coins"],["hacker",72,"xp"],["recolector",8,"materials"],["explorador",1,"tickets"]]){
+  for(const [kind,unit,key] of [["minero",4800,"coins"],["hacker",72,"xp"],["explorador",1,"tickets"]]){
     const s=readWorkers(null),w=winning(kind);s.roster[kind]=w;
     const m=jackpotMultiplier(kind,w,0),at=w.next,snapshot=JSON.stringify(s);
     const p=planWorkerNotices(s,at);
@@ -50,6 +50,16 @@ test("jackpot respects reserved pass and material capacity",()=>{
   assert.equal(settleWorkers(s,s.roster.explorador.next).tickets,2);assert.equal(s.tickets,15);
   const r=readWorkers({tickets:14,pending:{token:"x",group:"g",until:now+10000}});r.roster.explorador=winning("explorador");
   assert.equal(planWorkerNotices(r,r.roster.explorador.next).notices.length,0);
-  const m=readWorkers({materials:Number.MAX_SAFE_INTEGER-9});m.roster.recolector=winning("recolector");
+  const m=readWorkers({materials:Number.MAX_SAFE_INTEGER-9});m.roster.recolector=winning("recolector");delete m.roster.recolector.findMode;
   const paid=settleWorkers(m,m.roster.recolector.next);assert.equal(paid.materials,9);assert.equal(paid.jackpots[0].bonus,1);
+});
+
+test("collector jackpot queues three to five distinct card slots, not materials or passes",()=>{
+  const s=readWorkers({materials:17});const w=winning("recolector");s.roster.recolector=w;
+  const m=jackpotMultiplier("recolector",w,0);
+  assert.equal(planWorkerNotices(s,w.next).notices.length,0);
+  const payout=settleWorkers(s,w.next,true);
+  assert.equal(payout.characters,m);assert.equal(payout.materials,0);assert.equal(s.materials,17);
+  assert.equal(s.finds[0].count,m);assert.equal(s.finds[0].jackpot,true);
+  assert.deepEqual(readWorkers(JSON.parse(JSON.stringify(s))).finds,s.finds);
 });
