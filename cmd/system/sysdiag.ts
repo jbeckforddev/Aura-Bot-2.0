@@ -1,75 +1,148 @@
 import type { CommandContext } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
+import { getCacheStats, getRuntimeStats } from "../../core/diagnostics.ts";
+import * as auraDb from "../../database/AuraDB.ts";
+
+const toMB = (bytes: number): string => (bytes / 1024 / 1024).toFixed(2);
+const toKB = (bytes: number): string => (bytes / 1024).toFixed(1);
+const fmt = (value: number): string =>
+  Number.isFinite(value) ? value.toLocaleString("en-US") : "0";
 
 export default {
   name: ["vitals", "sysdiag", "kernelcheck"],
   category: "system",
-  description: "Diagnóstico profundo del runtime Node.js, recolección de basura y loop de eventos.",
+  description:
+    "Diagnóstico profundo del runtime Node.js, recolección de basura, loop de eventos, cachés y base de datos.",
   groupOnly: false,
-  ownerOnly: false,
+  ownerOnly: true,
   async run(ctx: CommandContext) {
     const { reply, react } = ctx;
 
     await react("🩺").catch(() => undefined);
 
-    const startLoop = performance.now();
-    await new Promise((resolve) => setImmediate(resolve));
-    const eventLoopLagMs = (performance.now() - startLoop).toFixed(2);
-
+    const {
+      lag: loopLag,
+      gc,
+      cpuPercent,
+      traffic,
+      seconds,
+      commands: slowCommands,
+    } = getRuntimeStats();
     const mem = process.memoryUsage();
-    const toMB = (bytes: number) => (bytes / 1024 / 1024).toFixed(2);
+    const caches = getCacheStats();
 
-    const cpuStart = process.cpuUsage();
-    const prevTime = performance.now();
-    while (performance.now() - prevTime < 10) {}
-    const cpuDelta = process.cpuUsage(cpuStart);
-    const cpuUserMs = (cpuDelta.user / 1000).toFixed(2);
-    const cpuSysMs = (cpuDelta.system / 1000).toFixed(2);
+    // ── Base de datos ──
+    const database = auraDb.getDatabaseStats?.();
+    const hasHandler = caches.some((cache) =>
+      cache.name.startsWith("handler."),
+    );
+
+    // ── Subbots activos (import dinámico para evitar ciclos al cargar el plugin) ──
+    let activeSubBots = 0;
+    try {
+      const { getActiveSubBots } =
+        await import("../../connection/subbotManager.ts");
+      activeSubBots = getActiveSubBots().length;
+    } catch {}
 
     const nodeVersion = process.version;
     const arch = process.arch;
     const pid = process.pid;
 
-    const handles = typeof (process as any)._getActiveHandles === "function" 
-      ? (process as any)._getActiveHandles().length 
-      : "N/A";
-    const requests = typeof (process as any)._getActiveRequests === "function" 
-      ? (process as any)._getActiveRequests().length 
-      : "N/A";
+    const handles =
+      typeof (process as any)._getActiveHandles === "function"
+        ? (process as any)._getActiveHandles().length
+        : "N/A";
+    const requests =
+      typeof (process as any)._getActiveRequests === "function"
+        ? (process as any)._getActiveRequests().length
+        : "N/A";
 
-    let lagStatus = "🟢 Óptimo";
-    if (parseFloat(eventLoopLagMs) > 20) lagStatus = "🟡 Ligera congestión";
-    if (parseFloat(eventLoopLagMs) > 70) lagStatus = "🔴 Bloqueo crítico";
+    let lagStatus = loopLag.samples < 50 ? "Muestra corta" : "🟢 Óptimo";
+    if (loopLag.p95Ms > 40) lagStatus = "🟡 Ligera congestión";
+    if (loopLag.p95Ms > 60) lagStatus = "🔴 Bloqueo crítico";
+
+    const cacheLines =
+      caches.length > 0
+        ? caches.map((cache) => {
+            const instances =
+              cache.instances > 1 ? ` ×${fmt(cache.instances)}` : "";
+            return `┃ • \`${cache.name}\`${instances}: \`${fmt(cache.entries)}\``;
+          })
+        : ["┃ _Sin cachés registradas_"];
+
+    const commandLines =
+      slowCommands.length > 0
+        ? slowCommands.map(
+            (command) =>
+              `┃ • \`${command.name}\`: \`${command.avgMs} ms\` total prom / \`${command.pluginAvgMs} ms\` plugin / \`${command.maxMs} ms\` máx (\`${fmt(command.count)} usos\`)`,
+          )
+        : ["┃ _Aún sin comandos medidos_"];
+
+    const dbLines = database
+      ? [
+          `┃ 🗄️ *Archivo:* \`${database.path}\``,
+          `┃ 📦 *DB principal:* \`${toMB(database.mainBytes)} MB\``,
+          `┃ 📝 *WAL:* \`${toKB(database.walBytes)} KB\``,
+          `┃ 🧩 *SHM:* \`${toKB(database.shmBytes)} KB\``,
+          `┃ 📄 *Páginas:* \`${fmt(database.pageCount)} × ${database.pageSize} B\``,
+          `┃ 🔧 *Journal:* \`${database.journalMode}\``,
+        ]
+      : ["┃ _No se pudo leer el estado de la base de datos_"];
 
     const report = [
       `🩺 *${fytBold("DIAGNÓSTICO EN TIEMPO REAL - RUNTIME")}* 🩺`,
       `━━━━━━━━━━━━━━━━━━━━━━`,
-      `╭─〔 ⚡ *EVENT LOOP Y LATENCIA INTERNA* 〕`,
-      `┃ ⏳ *Lag del Event Loop:* \`${eventLoopLagMs} ms\``,
-      `┃ 🚦 *Estado de Respuesta:* ${lagStatus}`,
-      `┃ 🎛️ *Handles activos (Sockets/Timers):* \`${handles}\``,
+      `╭─〔 ⚡ *EVENT LOOP SOSTENIDO* 〕`,
+      `┃ ⏳ *p50 / p95:* \`${loopLag.p50Ms} / ${loopLag.p95Ms} ms\``,
+      `┃ 📈 *p99 / máx:* \`${loopLag.p99Ms} / ${loopLag.maxMs} ms\``,
+      `┃ 📊 *Media:* \`${loopLag.meanMs} ms\` (\`${fmt(loopLag.samples)}\` muestras)`,
+      `┃ 🚦 *Estado:* ${lagStatus}`,
+      `┃ 🎛️ *Handles activos:* \`${handles}\``,
       `┃ 📬 *Peticiones I/O pendientes:* \`${requests}\``,
       `╰─────────────────────`,
       ``,
-      `╭─〔 🧠 *SEGMENTACIÓN DE MEMORIA RAM* 〕`,
+      `╭─〔 🧠 *MEMORIA Y GARBAGE COLLECTOR* 〕`,
       `┃ 📦 *RSS (Total proceso):* \`${toMB(mem.rss)} MB\``,
       `┃ 📈 *Heap Total:* \`${toMB(mem.heapTotal)} MB\``,
       `┃ 📉 *Heap Usado:* \`${toMB(mem.heapUsed)} MB\``,
       `┃ 🧱 *Buffers externos (C++):* \`${toMB(mem.external)} MB\``,
       `┃ 🗄️ *ArrayBuffers:* \`${toMB(mem.arrayBuffers || 0)} MB\``,
+      `┃ ♻️ *GC:* \`${fmt(gc.count)}\` ciclos | prom \`${gc.avgMs} ms\` | máx \`${gc.maxMs} ms\``,
+      `╰─────────────────────`,
+      ``,
+      `╭─〔 🗃️ *CACHÉS EN MEMORIA (entradas)* 〕`,
+      ...cacheLines,
+      `╰─────────────────────`,
+      ``,
+      `╭─〔 💾 *BASE DE DATOS* 〕`,
+      ...dbLines,
+      ...(hasHandler
+        ? [
+            `┃ Rankings: ${traffic.rankingWrites} escrituras en ${traffic.rankingMs.toFixed(1)} ms`,
+            `┃ Entrada: ${(traffic.received / seconds).toFixed(1)} msg/s · ${traffic.duplicates} duplicados de grupo`,
+          ]
+        : [
+            "┃ Recarga parcial. Tráfico, rankings, cachés y tiempos de comandos requieren el nuevo proceso.",
+          ]),
+      `╰─────────────────────`,
+      ``,
+      `╭─〔 🐢 *COMANDOS MÁS LENTOS* 〕`,
+      ...commandLines,
       `╰─────────────────────`,
       ``,
       `╭─〔 ⚙️ *PROCESO Y NÚCLEO* 〕`,
       `┃ 🆔 *PID:* \`${pid}\``,
       `┃ 🟢 *Node.js:* \`${nodeVersion}\` (\`${arch}\`)`,
+      `┃ 🤖 *Subbots activos:* \`${fmt(activeSubBots)}\``,
       `┃ ⏱️ *Uptime proceso:* \`${Math.floor(process.uptime())}s\``,
-      `┃ 📊 *Consumo CPU delta:* \`U: ${cpuUserMs}ms | S: ${cpuSysMs}ms\``,
+      `┃ 📊 *CPU (100% por núcleo):* \`${cpuPercent.toFixed(1)}%\``,
       `╰─────────────────────`,
       ``,
-      `*Métricas de ejecución directa del motor V8*`
+      `*Última ventana de ${seconds.toFixed(1)} s. Muestreo del event loop cada 20 ms. Memoria y cachés actuales.*`,
     ].join("\n");
 
     await react("✅").catch(() => undefined);
     return reply(report);
-  }
+  },
 };

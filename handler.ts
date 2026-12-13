@@ -7,6 +7,7 @@ import {
   normalizeMessageContent,
   proto,
 } from "baileys";
+import { recordCommandTiming, trackCache, traffic } from "./core/diagnostics.ts";
 import { cmdLog } from "./core/logger.ts";
 import { canGrantGlobalCoins } from "./core/globalCoinOwnerPolicy.ts";
 import { hasVideoMute, isVideoMessage } from "./core/muteVideo.mjs";
@@ -479,6 +480,21 @@ const lidToPnCache = new LRUCache<string, string>({
 });
 const groupMetaInFlight = new Map<string, Promise<GroupMetadata | null>>();
 
+function registerDiagnosticCaches(): void {
+  trackCache("handler.GROUP_METADATA_CACHE", GROUP_METADATA_CACHE);
+  trackCache("handler.processedGroupMessages", processedGroupMessages);
+  trackCache("handler.CONTACT_METADATA_CACHE", CONTACT_METADATA_CACHE);
+  trackCache("handler.configuredLidCache", configuredLidCache);
+  trackCache("handler.USER_DB_CACHE", USER_DB_CACHE);
+  trackCache("handler.GROUP_DB_CACHE", GROUP_DB_CACHE);
+  trackCache("handler.BOT_DB_CACHE", BOT_DB_CACHE);
+  trackCache("handler.commandCooldowns", commandCooldowns);
+  trackCache("handler.lidToPnCache", lidToPnCache);
+  trackCache("handler.groupMetaInFlight", groupMetaInFlight);
+  trackCache("handler.pendingContactUpdates", pendingContactUpdates);
+}
+registerDiagnosticCaches();
+
 async function resolveLid(
   lidJid: string,
   groupMeta: GroupMetadata | null,
@@ -619,7 +635,10 @@ async function handleMessageInternal(
         ? `${from}:${msg.key.id}`
         : null;
     if (groupMessageKey && !groupData?.primaryBot) {
-      if (processedGroupMessages.has(groupMessageKey)) return;
+      if (processedGroupMessages.has(groupMessageKey)) {
+        traffic.duplicates++;
+        return;
+      }
       processedGroupMessages.set(groupMessageKey, true);
     }
     const participantRaw = isGroup
@@ -795,7 +814,10 @@ async function handleMessageInternal(
     }
 
     if (groupMessageKey && groupData?.primaryBot) {
-      if (processedGroupMessages.has(groupMessageKey)) return;
+      if (processedGroupMessages.has(groupMessageKey)) {
+        traffic.duplicates++;
+        return;
+      }
       processedGroupMessages.set(groupMessageKey, true);
     }
 
@@ -848,7 +870,10 @@ async function handleMessageInternal(
         !msg.message.editedMessage
       ) {
         try {
+          const dbStart = performance.now();
           runtimeDb.recordGroupMessage(from, sender, senderLid || undefined);
+          traffic.rankingWrites++;
+          traffic.rankingMs += performance.now() - dbStart;
         } catch (error) {
           logger.warn?.(
             `No se pudo contar el mensaje del grupo: ${String(error)}`,
@@ -1666,11 +1691,14 @@ async function handleMessageInternal(
     const statsSender = key.fromMe ? botJid : sender;
     if (statsSender) {
       try {
+        const dbStart = performance.now();
         runtimeDb.recordCommandUse(
           statsSender,
           key.fromMe ? undefined : senderLid || undefined,
           isGroup ? from : undefined,
         );
+        traffic.rankingWrites++;
+        traffic.rankingMs += performance.now() - dbStart;
       } catch (error) {
         logger.warn?.(
           `No se pudo registrar el uso del comando: ${String(error)}`,
@@ -1694,6 +1722,7 @@ async function handleMessageInternal(
         );
         downloadState.downloadCharged = true;
       }
+      recordCommandTiming(cmdName, performance.now() - receivedAt, Date.now() - start);
       logger.cmdExec?.({
         cmdName,
         sender: senderNum,
@@ -1703,6 +1732,7 @@ async function handleMessageInternal(
       });
       if (isGroup) runtimeOptions.handleCommandXp?.(sender);
     } catch (e: unknown) {
+      recordCommandTiming(cmdName, performance.now() - receivedAt, Date.now() - start);
       logger.cmdExec?.({
         cmdName,
         sender: senderNum,
@@ -1755,6 +1785,7 @@ export async function handleMessage(
   activeBotsLive: ExtendedWASocket[] = [],
   runtimeOptions: HandlerOptions = {},
 ) {
+  traffic.received++;
   cacheViewOnce(sock, rawMsg as WAMessage).catch(() => {});
 
   if (isStaleMessage(sock, rawMsg)) return;

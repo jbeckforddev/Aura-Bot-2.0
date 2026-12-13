@@ -42,6 +42,7 @@ import {
 } from "../core/premiumTokens.ts";
 import { resolveBotType } from "../core/botType.ts";
 import { logInfo, operationLogger } from "../core/logger.ts";
+import { trackCache, untrackCache } from "../core/diagnostics.ts";
 import type {
   ConnectionOptions,
   ExtendedWASocket,
@@ -69,6 +70,7 @@ const recentMessagesCache = new LRUCache<string, proto.IMessage>({
   max: 15_000,
   ttl: 20 * 60 * 1000,
 });
+trackCache("subs.recentMessagesCache", recentMessagesCache);
 
 const STARTUP_CONCURRENCY = Math.min(6, Math.max(3, Math.floor(CPU_THREADS / 2)));
 const STARTUP_STAGGER_MS = 500;
@@ -176,6 +178,9 @@ export function runWithReconnectSlot<T>(task: () => Promise<T>): Promise<T> {
 function createBoundedCacheStore(max: number, ttl: number) {
   const cache = new LRUCache<string, any>({ max, ttl });
   return {
+    get size(): number {
+      return cache.size;
+    },
     get: <T>(key: string): T | undefined => cache.get(key) as T | undefined,
     set: <T>(key: string, value: T): void => {
       cache.set(key, value);
@@ -408,6 +413,21 @@ async function connectSubBot(
   const msgRetryCounterCache = createBoundedCacheStore(1_500, 5 * 60 * 1000);
   const userDevicesCache = createBoundedCacheStore(5_000, 15 * 60 * 1000);
 
+  const trackedSubbotCaches: Array<{ name: string; cache: { readonly size: number } }> = [];
+  const trackSubbotCache = (name: string, cache: { readonly size: number }) => {
+    trackCache(name, cache);
+    trackedSubbotCaches.push({ name, cache });
+  };
+  const untrackSubbotCaches = () => {
+    for (const entry of trackedSubbotCaches) {
+      untrackCache(entry.name, entry.cache);
+    }
+    trackedSubbotCaches.length = 0;
+  };
+  trackSubbotCache("subs.signalKeyCache", signalKeyCache);
+  trackSubbotCache("subs.msgRetryCounterCache", msgRetryCounterCache);
+  trackSubbotCache("subs.userDevicesCache", userDevicesCache);
+
   let socket: ExtendedWASocket;
   try {
     socket = makeWASocket({
@@ -441,6 +461,7 @@ async function connectSubBot(
     try {
       closeAuthState?.();
     } catch {}
+    untrackSubbotCaches();
     throw error;
   }
 
@@ -513,6 +534,9 @@ async function connectSubBot(
         userDevicesCache.flushAll();
       } catch {}
       try {
+        untrackSubbotCaches();
+      } catch {}
+      try {
         closeAuthState?.();
       } catch (error) {
         logInfo(`Error cerrando auth de ${sessionName}: ${String(error)}`, "warn");
@@ -548,6 +572,9 @@ async function connectSubBot(
     max: 4_000,
     ttl: 2 * 60 * 1000,
   });
+
+  trackSubbotCache("subs.knownGroupJids", knownGroupJids);
+  trackSubbotCache("subs.seenSocketMessages", seenSocketMessages);
 
   const handleMessageOptions = {
     db,

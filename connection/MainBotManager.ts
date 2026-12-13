@@ -22,6 +22,7 @@ import {
 } from "../handler.ts";
 import { getPlugins } from "../core/cmdLoader.ts";
 import { logInfo, operationLogger, pairingMenuLog } from "../core/logger.ts";
+import { trackCache } from "../core/diagnostics.ts";
 import { db } from "../database/AuraDB.ts";
 import { resolveBotType } from "../core/botType.ts";
 import {
@@ -51,6 +52,7 @@ const mainMessagesCache = new LRUCache<string, proto.IMessage>({
   max: 1500,
   ttl: 15 * 60 * 1000,
 });
+trackCache("main.recentMessages", mainMessagesCache);
 
 function validSessionDbMtime(directory: string): number {
   try {
@@ -103,6 +105,7 @@ function resolveMainSessionDirectory(sessionName: string): string {
 }
 
 export const GroupCache = new LRUCache({ max: 1000, ttl: 5 * 60, ttlAutopurge: true });
+trackCache("main.groupCache", GroupCache);
 
 function formatDisconnectData(data: unknown): string {
   try {

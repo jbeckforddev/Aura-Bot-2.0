@@ -14,6 +14,7 @@ import type {
 } from "../types/index.d.ts";
 import type { BadWordLevel } from "../types/media.d.ts";
 import { t } from "../src/langs/index.ts";
+import { trackCache } from "./diagnostics.ts";
 
 type ToxicMatch = { word: string; reason: string };
 
@@ -26,6 +27,8 @@ const groupSpamMessages = new LRUCache<string, number[]>({
   max: 10_000,
   ttl: 30_000,
 });
+trackCache("moderation.moderationMetaCache", moderationMetaCache);
+trackCache("moderation.groupSpamMessages", groupSpamMessages);
 const SPAM_WINDOW_MS = 3_000;
 const SPAM_MESSAGE_LIMIT = 3;
 

@@ -34,6 +34,7 @@ import {
 } from "../core/premiumTokens.ts";
 import { logInfo, operationLogger } from "../core/logger.ts";
 import { resolveBotType } from "../core/botType.ts";
+import { trackCache, untrackCache } from "../core/diagnostics.ts";
 import {
   registerActiveBot,
   unregisterActiveBot,
@@ -68,6 +69,7 @@ const recentMessages = new LRUCache<string, proto.IMessage>({
   max: 1500,
   ttl: 15 * 60 * 1000,
 });
+trackCache("prem.recentMessages", recentMessages);
 const PAIRING_CODE_REQUEST_DELAY_MS = 3000;
 const MAX_RECONNECT_ATTEMPTS = 6;
 
@@ -111,6 +113,9 @@ function withSessionPrefix(sessionName: string, prefix: "prem" | "sub"): string 
 function createBoundedCacheStore(max: number, ttl: number) {
   const cache = new LRUCache<string, {}>({ max, ttl });
   return {
+    get size(): number {
+      return cache.size;
+    },
     get: <T>(key: string): T | undefined => cache.get(key) as T | undefined,
     set: <T>(key: string, value: T): void => {
       if (value == null) cache.delete(key);
@@ -304,6 +309,20 @@ async function connectPremBotNow(
   const signalCache = createBoundedCacheStore(1500, 5 * 60 * 1000);
   const retryCache = createBoundedCacheStore(500, 3 * 60 * 1000);
   const deviceCache = createBoundedCacheStore(1500, 5 * 60 * 1000);
+  const trackedPremCaches: Array<{ name: string; cache: { readonly size: number } }> = [];
+  const trackPremCache = (name: string, cache: { readonly size: number }) => {
+    trackCache(name, cache);
+    trackedPremCaches.push({ name, cache });
+  };
+  const untrackPremCaches = () => {
+    for (const entry of trackedPremCaches) {
+      untrackCache(entry.name, entry.cache);
+    }
+    trackedPremCaches.length = 0;
+  };
+  trackPremCache("prem.signalKeyCache", signalCache);
+  trackPremCache("prem.msgRetryCounterCache", retryCache);
+  trackPremCache("prem.userDevicesCache", deviceCache);
   let socket: ExtendedWASocket;
   try {
     socket = makeWASocket({
@@ -335,6 +354,7 @@ async function connectPremBotNow(
     try {
       close?.();
     } catch {}
+    untrackPremCaches();
     throw error;
   }
 
@@ -381,6 +401,9 @@ async function connectPremBotNow(
         signalCache.flushAll();
         retryCache.flushAll();
         deviceCache.flushAll();
+      } catch {}
+      try {
+        untrackPremCaches();
       } catch {}
       try {
         close?.();
@@ -431,6 +454,7 @@ async function connectPremBotNow(
     max: 500,
     ttl: 60 * 60 * 1000,
   });
+  trackPremCache("prem.knownGroupJids", knownGroupJids);
 
   const pairingTimer = !registered
     ? setTimeout(() => {

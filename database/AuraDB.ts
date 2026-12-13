@@ -1,8 +1,9 @@
 import DataBase from "better-sqlite3";
-import { mkdirSync, existsSync } from "fs";
+import { mkdirSync, existsSync, statSync } from "fs";
 import { LRUCache } from "lru-cache";
 import "../config.ts";
 import { logInfo } from "../core/logger.ts";
+import { trackCache } from "../core/diagnostics.ts";
 import { resolveBotType } from "../core/botType.ts";
 import { SUPPORTED_LANGUAGES } from "../src/langs/index.ts";
 import { createGroupActivity, GROUP_RANKING_PAGE_SIZE } from "./groupActivity.ts";
@@ -79,6 +80,10 @@ const botMemoryCache = new LRUCache<string, DatabaseBot>({
   max: 150,
   ttl: 10 * 60 * 1000,
 });
+
+trackCache("db.userMemoryCache", userMemoryCache);
+trackCache("db.groupMemoryCache", groupMemoryCache);
+trackCache("db.botMemoryCache", botMemoryCache);
 
 export function invalidateUserDbCache(key?: string): void {
   if (key) {
@@ -542,6 +547,9 @@ const groupLanguageCache = new LRUCache<string, string>({
   max: 1000,
   ttl: 60 * 60 * 1000,
 });
+
+trackCache("db.userLanguageCache", userLanguageCache);
+trackCache("db.groupLanguageCache", groupLanguageCache);
 
 export function warmLanguageCaches(): { users: number; groups: number } {
   const groupRows = stmts.getAllGroups.all() as Array<Record<string, unknown>>;
@@ -2108,6 +2116,42 @@ export function checkpointDb(mode: "PASSIVE" | "TRUNCATE" | "RESTART" = "TRUNCAT
     } catch {
       logInfo("Base de Datos Ocupada", "error");
     }
+  }
+}
+
+export interface DatabaseStats {
+  path: string;
+  mainBytes: number;
+  walBytes: number;
+  shmBytes: number;
+  pageCount: number;
+  pageSize: number;
+  journalMode: string;
+}
+
+export function getDatabaseStats(): DatabaseStats | null {
+  try {
+    const mainPath = `${DATA_BASE_DIR}/Aura.db`;
+    const sizeOf = (file: string): number => {
+      try {
+        return statSync(file).size;
+      } catch {
+        return 0;
+      }
+    };
+    return {
+      path: mainPath,
+      mainBytes: sizeOf(mainPath),
+      walBytes: sizeOf(`${mainPath}-wal`),
+      shmBytes: sizeOf(`${mainPath}-shm`),
+      pageCount: Number(db_instance.pragma("page_count", { simple: true })) || 0,
+      pageSize: Number(db_instance.pragma("page_size", { simple: true })) || 0,
+      journalMode: String(
+        db_instance.pragma("journal_mode", { simple: true }) || "unknown",
+      ),
+    };
+  } catch {
+    return null;
   }
 }
 
