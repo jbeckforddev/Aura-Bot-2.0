@@ -4,6 +4,7 @@ import { getActiveBotSockets } from "../connection/activeBotRegistry.ts";
 import { isPrimaryBotForGroup } from "./groupModeration.ts";
 import { formatMoney } from "./economyConfig.ts";
 import { WORKERS, JACKPOT_EVENTS, type WorkerKind } from "./workerEconomy.ts";
+import { settleCollector, deliverWorkerDiscovery, sendWorkerDiscovery } from "./workerDiscovery.ts";
 import { sendWorkerPreview } from "./workerCarousel.ts";
 import type { ExtendedWASocket } from "../types/index.d.ts";
 
@@ -52,6 +53,13 @@ export async function runWorkerNoticeTick(){
         if(!participant?.id||!botParticipant||(meta.announce&&!botParticipant.admin)){store.defer(row,Date.now());continue;}
         invalidateGroupDbCache(row.group);
         if(blocked(db.getGroup(row.group),sock,row,ids)){store.defer(row,Date.now());continue;}
+        // Commit queued finds before the Gacha transaction; independent of the notification setting.
+        if(current.state.roster.recolector||current.state.finds?.length){
+          const paid=settleCollector(row.recipient,Date.now());
+          if(paid.materials&&row.enabled)await sock.sendMessage(row.group,{text:"🎒 @"+participant.id.split("@")[0]+" · Materiales anteriores acreditados: +"+paid.materials,mentions:[participant.id]});
+          const delivered=deliverWorkerDiscovery(row.recipient,row.group,row.recipient);
+          if(delivered&&row.enabled){try{await sendWorkerDiscovery({sock,from:row.group},delivered,participant.id);}catch(error){console.warn("[worker-discovery] Aviso no enviado:",error);}}
+        }
         const notices=store.claim(row,Date.now());if(!notices.length)continue;
         const amount=(kind:WorkerKind,n:number)=>kind==="minero"?formatMoney(n,row.bot):kind==="hacker"?n+" EXP":kind==="recolector"?n+" materiales":n+" pase(s) Gacha";
         const mention="@"+participant.id.split("@")[0].split(":")[0];
