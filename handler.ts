@@ -1458,6 +1458,24 @@ async function handleMessageInternal(
     const cooldown = Number(plugin.cooldown);
     // RW manages its own durable free cooldown and optional worker pass.
     const workerAwareRw=plugin.category==="gacha"&&(Array.isArray(plugin.name)?plugin.name[0]:plugin.name)==="rw";
+    let runWorkerPass:(()=>Promise<boolean>)|undefined;
+    if(workerAwareRw){
+      try{
+        const {prepareAutomaticRw,runAutomaticWorkerDraw}=await import("./cmd/economy/worker.ts");
+        const decision=prepareAutomaticRw(ctx);
+        if(decision.kind==="duplicate")return;
+        if(decision.kind==="wait")return ctx.reply({
+          text:t("cmd_espera_value0_para_volver_a_ju_6c3501cc",{value0:cooldownText(decision.remaining)})
+        });
+        if(decision.kind==="pass"&&"token" in decision){
+          const {token,tickets}=decision;
+          runWorkerPass=()=>runAutomaticWorkerDraw(ctx,token,tickets);
+        }
+      }catch(error){
+        logger.warn?.("No se pudo preparar el sorteo Gacha: "+String(error));
+        return ctx.reply({text:"No se pudo verificar el sorteo Gacha. Intenta nuevamente."});
+      }
+    }
     if (Number.isFinite(cooldown) && cooldown > 0 && !workerAwareRw) {
       const commandName = Array.isArray(plugin.name)
         ? plugin.name[0]
@@ -1480,7 +1498,8 @@ async function handleMessageInternal(
 
     const start = Date.now();
     try {
-      await plugin.run(ctx);
+      if(runWorkerPass){if(!await runWorkerPass())return;}
+      else await plugin.run(ctx);
       const downloadState = ctx as Record<string, unknown>;
       if (
         isDownloadCmd &&

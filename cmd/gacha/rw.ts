@@ -1,7 +1,6 @@
 import type { CommandContext } from "../../types/index.d.ts";
 import { getGachaClaimedCards, saveGachaDraw } from "../../database/gachaDB.ts";
 import { GACHA_COOLDOWNS } from "../../core/gachaRuntime.ts";
-import { cooldownText } from "../../core/economyConfig.ts";
 import { sendMessageWithRateLimit } from "../../core/mediaSendUtils.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { t, type TranslationKey } from "../../src/langs/index.ts";
@@ -28,16 +27,6 @@ export default {
 	groupOnly: true,
 
 	async run(ctx: CommandContext, commitDraw?: (messageId:string,characterId:string,imageId:number)=>boolean, passesRemaining?:number) {
-    if(!commitDraw){
-      const {prepareAutomaticRw,runAutomaticWorkerDraw}=await import("../economy/worker.ts");
-      const decision=prepareAutomaticRw(ctx);
-      if(decision.kind==="duplicate")return false;
-      if(decision.kind==="wait"){
-        await ctx.reply({text:t("cmd_espera_value0_para_volver_a_ju_6c3501cc",{value0:cooldownText(decision.remaining)})});
-        return false;
-      }
-      if(decision.kind==="pass"&&"token" in decision)return runAutomaticWorkerDraw(ctx,decision.token,decision.tickets);
-    }
 		const claimedCards = getGachaClaimedCards(ctx.from);
 		const claimedImages = new Map<string, Set<number>>();
 		const legacyClaimedCharacters = new Set<string>();
