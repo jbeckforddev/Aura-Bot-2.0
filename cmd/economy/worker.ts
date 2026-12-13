@@ -5,7 +5,7 @@ import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/
 import { withEconomyTransaction, recordWorkerOperation } from "../../database/AuraDB.ts";
 import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
-import { sendWorkerCarousel, sendWorkerPreview, type WorkerCard } from "../../core/workerCarousel.ts";
+import { sendWorkerPreview, type WorkerCard } from "../../core/workerCarousel.ts";
 
 const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:CommandContext)=>{
   const r=workerReward(kind,w);
@@ -16,7 +16,7 @@ const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:C
     case "explorador":return "🎟️ "+r.tickets+(r.tickets===1?" pase Gacha":" pases Gacha");
   }
 };
-const frame=(title:string,lines:string[])=>["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ "+title,"╰━━━━━━━━━━━━⬣",...lines.map(x=>"┃ "+x),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
+const frame=(title:string,lines:string[])=>["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ "+title,"╰━━━━━━━━━━━━⬣",...lines.map(x=>x?"┃ "+x:"┃"),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
 function remaining(ms:number){const m=Math.max(0,Math.ceil(ms/60000));return Math.floor(m/60)+"h "+m%60+"m";}
 function receipt(ctx:CommandContext,p:WorkerPending):boolean {
   return Boolean(p.messageId&&hasGachaDraw(p.group,p.messageId,p.userId||ctx.sender));
@@ -109,7 +109,7 @@ export default {
     const [action="",kind="",upgrade=""]=ctx.args.map(x=>x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""));
     if(!["info","comprar","mejorar","cobrar","canjear"].includes(action)){
       return ctx.reply(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
-        "*"+prefix+"worker info* · Ver trabajadores",
+        "*"+prefix+"worker info [tipo]* · Ver trabajadores",
         "*"+prefix+"worker comprar <tipo>* · Contratar/subir nivel",
         "*"+prefix+"worker mejorar [tipo] [mejora]* · Ver/aplicar mejoras",
         "*"+prefix+"worker cobrar* · Recoger ganancias",
@@ -175,18 +175,19 @@ export default {
         }
         return {kind:k,title:def.label,body:lines.join("\n"),buttonId:prefix+"worker "+(upgrading?"info":"mejorar")+" "+k,buttonLabel:upgrading?"Ver estado":"Ver mejoras"};
       });
-      const summary=frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[...activity,"💰 "+formatMoney(balance,ctx),"🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,"Desliza para ver cada trabajador."]);
+      
       if(cards.length===1){
-        const text=frame(cards[0].title,[...activity,...cards[0].body.split("\n")]);
+        const text=frame(cards[0].title,[...activity,...cards[0].body.split("\n"),"", "Ver "+(upgrading?"estado":"mejoras")+": "+cards[0].buttonId]);
         if(await sendWorkerPreview(ctx,cards[0],text))return;
         return ctx.reply(text);
       }
-      if(await sendWorkerCarousel(ctx,summary,cards))return;
-      return ctx.reply(frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
-        ...activity,"💰 "+formatMoney(balance,ctx)+" · 🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,
-        ...cards.map(c=>{const w=state.roster[c.kind];return c.title+": "+(w?"Nv. "+w.level+" · "+rewardText(c.kind,w,ctx):"Sin contratar");}),
-        "Detalles: "+prefix+"worker "+(upgrading?"mejorar":"info")+" <tipo>"
-      ]));
+      const summary=frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
+        ...activity,"💰 "+formatMoney(balance,ctx),"🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,"",
+        ...cards.map(c=>{const w=state.roster[c.kind];return c.title+": "+(w?"Nv. "+w.level+(upgrading?" · ⚡"+w.velocidad+"/5 💰"+w.produccion+"/5 🛡️"+w.seguridad+"/5":" · "+rewardText(c.kind,w,ctx)):"Sin contratar");}),
+        "", "Detalles: "+prefix+"worker "+(upgrading?"mejorar":"info")+" <tipo>"
+      ]);
+      if(await sendWorkerPreview(ctx,{kind:"menu",title:upgrading?"MEJORAS":"TRABAJADORES"},summary))return;
+      return ctx.reply(summary);
     }catch(error){
       console.error("[worker] No fue posible completar la operación:",error);
       return ctx.reply(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐅𝐀𝐋𝐋𝐈𝐃𝐀",["No fue posible completar la operación."]));
