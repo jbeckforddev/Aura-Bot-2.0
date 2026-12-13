@@ -1,3 +1,4 @@
+import { workerButtonCommand } from "./core/workerButtonCommand.ts";
 import chalk from "chalk";
 import { LRUCache } from "lru-cache";
 import {
@@ -690,6 +691,7 @@ async function handleMessageInternal(
     const modPrefix = String(botRecord.modPrefix ?? "").trim();
 
     let body =
+      workerButtonCommand(msg.message) ||
       msg.message?.conversation ||
       msg.message?.extendedTextMessage?.text ||
       msg.message?.imageMessage?.caption ||

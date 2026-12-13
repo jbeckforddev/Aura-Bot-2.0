@@ -233,8 +233,8 @@ export default {
               const label=attribute?["⚡ ","💰 ","🛡️ "][UPGRADES.indexOf(attribute)]+WORKERS[kind].upgrades[UPGRADES.indexOf(attribute)]:"⬆ Subir nivel";
               const button={id:prefix+"worker accion "+kind+" "+operation+" "+rank+" "+cardOwner(ctx.sender),label};
               activity.push("","Próxima: "+(rank+1)+"/"+max+" · "+formatMoney(cost,ctx));
-              // A single native response with an inline contextual preview, not a media attachment.
-              if(await sendWorkerRepeat(ctx,{kind,title:WORKERS[kind].label},frame(title,activity),button))return;
+              // Use the previously working media-free quick reply format, with the full receipt.
+              if(await sendWorkerRepeat(ctx,frame(title,activity),button))return;
               // If native transport fails, keep one ordinary LinkPreview and a guarded manual action.
               activity.push("Continuar: "+button.id);
             }else activity.push("✅ "+(attribute?WORKERS[kind].upgrades[UPGRADES.indexOf(attribute)]+" al máximo.":"Nivel máximo alcanzado."));

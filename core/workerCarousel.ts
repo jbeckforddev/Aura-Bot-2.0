@@ -2,7 +2,6 @@ import { prepareWAMessageMedia,generateWAMessage,generateWAMessageFromContent,pr
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import sharp from "sharp";
 import type { CommandContext } from "../types/index.d.ts";
 
 export type WorkerCard={title:string;body:string;buttonId:string;buttonLabel:string;buttons?:readonly {id:string;label:string}[];kind:"minero"|"hacker"|"recolector"|"explorador"};
@@ -58,47 +57,25 @@ export async function sendWorkerPreview(ctx:WorkerPreviewContext,card:PreviewCar
   }catch(error){cache.delete(card.kind+":thumbnail-link");console.warn("[worker-preview] Vista de texto:",error);return false;}
 }
 
-// Contextual inline preview on a native button message, not ExtendedTextMessage.
- // No media header, no image upload, no second continuation message.
-const repeatThumbnails=new Map<PreviewCard["kind"],Promise<Buffer>>();
-function workerRepeatThumbnail(kind:PreviewCard["kind"]){
-  const cached=repeatThumbnails.get(kind);if(cached)return cached;
-  const job=(async()=>{
-    const path=resolve(bannerPaths[kind]);
-    for(const width of [600,480,360]){
-      const bytes=await sharp(path).resize({width,withoutEnlargement:true}).jpeg({quality:65}).toBuffer();
-      if(bytes.length<=24000)return bytes;
-    }
-    return sharp(path).resize({width:240,withoutEnlargement:true}).jpeg({quality:45}).toBuffer();
-  })();
-  repeatThumbnails.set(kind,job);
-  job.catch(()=>{if(repeatThumbnails.get(kind)===job)repeatThumbnails.delete(kind);});
-  return job;
-}
-export function buildWorkerRepeat(card:PreviewCard,text:string,button:{id:string;label:string},thumbnail:Uint8Array):proto.IMessage{
+// A genuine extended-text LinkPreview cannot contain a native quick reply.
+// Put the complete receipt in the same plain native message as the next action.
+export function buildWorkerRepeat(text:string,button:{id:string;label:string}):proto.IMessage{
   const I=proto.Message.InteractiveMessage;
   return {interactiveMessage:I.create({
     header:I.Header.create({hasMediaAttachment:false}),
     body:I.Body.create({text}),
-    contextInfo:{externalAdReply:{
-      title:"AURA REED · "+card.title,
-      body:"Aura Reed · Economy",
-      mediaType:1,thumbnail,sourceUrl:"https://api.aetheryx.xyz/",
-      renderLargerThumbnail:true,showAdAttribution:false
-    }},
     nativeFlowMessage:I.NativeFlowMessage.create({buttons:[{name:"quick_reply",buttonParamsJson:JSON.stringify({display_text:button.label,id:button.id})}],messageParamsJson:"{}",messageVersion:2})
   })};
 }
-export async function sendWorkerRepeat(ctx:CommandContext,card:PreviewCard,text:string,button:{id:string;label:string}):Promise<boolean>{
+export async function sendWorkerRepeat(ctx:CommandContext,text:string,button:{id:string;label:string}):Promise<boolean>{
   if(!ctx.sock.user?.id||typeof ctx.sock.relayMessage!=="function")return false;
   try{
-    const thumbnail=await workerRepeatThumbnail(card.kind);
-    const content=buildWorkerRepeat(card,text,button,thumbnail);
-    const message=generateWAMessageFromContent(ctx.from,content,{userJid:ctx.sock.user.id,...(ctx.msg?{quoted:ctx.msg as WAMessage}:{})});
+    const content=buildWorkerRepeat(text,button);
+    const message=generateWAMessageFromContent(ctx.from,content,{userJid:ctx.sock.user.id});
     if(!message.message||!message.key.id)return false;
     await ctx.sock.relayMessage(ctx.from,message.message,{messageId:message.key.id,additionalNodes:[{tag:"biz",attrs:{},content:[{tag:"interactive",attrs:{type:"native_flow",v:"1"},content:[{tag:"native_flow",attrs:{v:"9",name:"mixed"}}]}]}]});
     return true;
-  }catch(error){console.warn("[worker-repeat] Vista normal:",error);return false;}
+  }catch(error){console.warn("[worker-repeat] Continuación en texto:",error);return false;}
 }
 
 export function decorateWorkerCard(body:string):string{
