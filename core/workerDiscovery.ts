@@ -8,6 +8,7 @@ import type { CommandContext } from "../types/index.d.ts";
 
 const rarities=["Especial","Super especial","Épico","Mítico","Legendario"] as const;
 const weights=[50,25,15,8,2];
+type DiscoveryImage=GachaCharacter["images"][number]&{rarity?:GachaCharacter["rarity"];value?:number;type?:string;source?:string;artist?:string;artSource?:string};
 const rank=(c:GachaCharacter)=>Math.max(0,rarities.indexOf(c.rarity));
 
 // Higher production/level favor rarer tiers; radar gives an extra candidate roll.
@@ -22,7 +23,11 @@ export function chooseWorkerCard(catalog:readonly GachaCharacter[],owned:ReturnT
     return images.length?[{...c,images}]:[];
   });
   if(!available.length)return undefined;
-  const tiers=rarities.map((_,i)=>available.filter(c=>rank(c)===i));
+  // Match the rarity of the exact image variant, preserving compatibility with legacy catalogs.
+  const tiers=rarities.map((rarity)=>available.flatMap(c=>{
+    const images=c.images.filter(i=>((i as DiscoveryImage).rarity??c.rarity)===rarity);
+    return images.length?[{...c,rarity,images}]:[];
+  }));
   const adjusted=weights.map((w,i)=>tiers[i].length?w*(1+i*(find.produccion*.10+(find.level-1)*.025)):0);
   function pick(){
     let cursor=random()*adjusted.reduce((a,b)=>a+b,0),tier=0;
@@ -78,14 +83,15 @@ export async function sendWorkerDiscovery(ctx:SendContext,delivery:WorkerDeliver
   if(delivery.receipt.group!==ctx.from)return; // recovery may have completed in a different group
   for(const card of delivery.receipt.cards){
     const c=getGachaCharacters().find(v=>v.id===card.characterId);
-    const image=c?.images.find(v=>v.id===card.imageId);
+    const image=c?.images.find(v=>v.id===card.imageId) as DiscoveryImage|undefined;
     const votes=await import("../database/gachaMarketDB.ts").then(m=>m.voteCount(ctx.from,card.characterId)).catch(()=>0);
     const text=["╭〔 "+(delivery.find.jackpot?"💎":"🎒")+" 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣",
       "┃ "+(delivery.find.jackpot?"𝐉𝐀𝐂𝐊𝐏𝐎𝐓 · 𝐇𝐀𝐋𝐋𝐀𝐙𝐆𝐎":"𝐏𝐄𝐑𝐒𝐎𝐍𝐀𝐉𝐄 𝐄𝐍𝐂𝐎𝐍𝐓𝐑𝐀𝐃𝐎"),
       "╰━━━━━━━━━━━━⬣","┃ "+mentionText(mention),"┃ Tu Recolector encontró un personaje.",
       "┃ 🌸 Nombre: "+(c?.name??card.characterId),"┃ ✦ ID: #"+card.imageId,
-      "┃ ✨ Rareza: "+(c?.rarity??"Sin datos"),"┃ 💰 Valor: "+formatMoney((c?.value??0)+votes*100,ctx.sock.user?.id??""),
-      "┃ 👤 Tipo: "+(c?.type??"Sin datos"),"┃ 📺 Fuente: "+(c?.source||"Sin serie"),"┃ 🗳️ Votos: "+votes,
+      "┃ ✨ Rareza: "+(image?.rarity??c?.rarity??"Sin datos"),"┃ 💰 Valor: "+formatMoney((image?.value??c?.value??0)+votes*100,ctx.sock.user?.id??""),
+      "┃ 👤 Tipo: "+(image?.type??c?.type??"Sin datos"),"┃ 📺 Fuente: "+(image?.source||c?.source||"Sin serie"),"┃ 🗳️ Votos: "+votes,
+      ...(image?.artist?["┃ Arte: "+image.artist]:[]),...(image?.artSource?["┃ Fuente artística: "+image.artSource]:[]),
       "┃ ✅ Añadido directamente a tu harén.","╰〔 ⚡ 𝐆𝐀𝐂𝐇𝐀 〕⬣"].join("\n");
     if(image&&gachaImageAllowed(card.characterId)&&ctx.sock.user?.id&&typeof ctx.sock.waUploadToServer==="function"){
       try{
