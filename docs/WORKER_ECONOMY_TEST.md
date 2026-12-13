@@ -54,3 +54,7 @@ Las compras y mejoras por botón con rango siguiente envían una sola respuesta 
 
 ## Restauración de quick_reply sin contexto externo
 Las confirmaciones por botón incluyen el recibo completo y acción siguiente en un único interactiveMessage sin imagen ni externalAdReply, usando el formato de continuación previamente observado en WhatsApp. Las respuestas manuales, máximos y fallback conservan LinkPreview. El handler prioriza IDs estructurados de acciones Worker, incluso en envoltorios efímeros/viewOnce, sin deducir compras a partir de texto visible. Conserva prefijo, permisos, propietario y rango. La causa exacta del fallo reportado no se confirma sin captura del mensaje entrante; verificar botones en cliente real.
+
+
+## Ciclos v5 independientes
+Base / velocidad 5: recolector 15 h / 6 h; minero 24 h / 8 h; hacker 30 h / 12 h; explorador 40 h / 16 h. Se mantienen precios, recompensas por ciclo, mejoras, límites y jackpot. Las versiones v3 y v4 conservan sus intervalos históricos para calcular pagos vencidos; la migración en la siguiente operación de liquidación conserva el porcentaje de avance restante y no reinicia niveles, semillas ni ordinales de jackpot. Hasta esa operación, los avisos de perfiles existentes siguen sus plazos históricos. No se garantiza separación absoluta entre usuarios con horarios o niveles diferentes.
