@@ -109,9 +109,9 @@ export default {
     const [action="",kind="",upgrade=""]=ctx.args.map(x=>x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,""));
     if(!["info","comprar","mejorar","cobrar","canjear"].includes(action)){
       return ctx.reply(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
-        "*"+prefix+"worker info [tipo]* · Ver trabajadores",
+        "*"+prefix+"worker info [tipo|texto]* · Ver trabajadores",
         "*"+prefix+"worker comprar <tipo>* · Contratar/subir nivel",
-        "*"+prefix+"worker mejorar [tipo] [mejora]* · Ver/aplicar mejoras",
+        "*"+prefix+"worker mejorar [tipo|texto] [mejora]* · Ver/aplicar mejoras",
         "*"+prefix+"worker cobrar* · Recoger ganancias",
         "*"+prefix+"worker canjear* · Usar pase Gacha",
         "",
@@ -126,9 +126,10 @@ export default {
       }
     }
     const overview=action==="info"||(action==="mejorar"&&ctx.args.length<=2);
+    const textOnly=overview&&kind==="texto"&&ctx.args.length===2;
     if((action==="comprar"&&(ctx.args.length!==2||!isKind(kind)))||
-       (action==="mejorar"&&(ctx.args.length>3||(ctx.args.length>=2&&!isKind(kind))||(ctx.args.length===3&&!isUpgrade(upgrade))))||
-       (action==="info"&&(ctx.args.length>2||(ctx.args.length===2&&!isKind(kind))))||
+       (action==="mejorar"&&(ctx.args.length>3||(ctx.args.length>=2&&!isKind(kind)&&!textOnly)||(ctx.args.length===3&&!isUpgrade(upgrade))))||
+       (action==="info"&&(ctx.args.length>2||(ctx.args.length===2&&!isKind(kind)&&!textOnly)))||
        (["cobrar","canjear"].includes(action)&&ctx.args.length!==1))
       return ctx.reply(frame("𝐔𝐒𝐎 𝐈𝐍𝐕Á𝐋𝐈𝐃𝐎",["Consulta "+prefix+"worker para conocer la sintaxis."]));
     try{
@@ -186,8 +187,8 @@ export default {
         ...cards.map(c=>{const w=state.roster[c.kind];return c.title+": "+(w?"Nv. "+w.level+(upgrading?" · ⚡"+w.velocidad+"/5 💰"+w.produccion+"/5 🛡️"+w.seguridad+"/5":" · "+rewardText(c.kind,w,ctx)):"Sin contratar");}),
         "", "Detalles: "+prefix+"worker "+(upgrading?"mejorar":"info")+" <tipo>"
       ]);
-      // Link preview and interactive carousel are different message types.
-      // Always send the navigable summary first, even if the client cannot render text-only cards.
+      // Link preview and native image carousel are separate messages.
+      if(textOnly)return ctx.reply(summary);
       if(!await sendWorkerPreview(ctx,{kind:"menu",title:upgrading?"MEJORAS":"TRABAJADORES"},summary))await ctx.reply(summary);
       const roles={
         minero:"Extrae recursos para generar AuraCoins.",
