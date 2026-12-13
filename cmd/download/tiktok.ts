@@ -1,6 +1,7 @@
+import { mediaCaches } from "../../core/mediaCache.ts";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -12,6 +13,7 @@ import {
 } from "../../core/downloadUtils.ts";
 import {
   prepareDownloadCharge,
+  prepareDownloadChargeBySize,
   confirmDownloadCharge,
   formatMoney,
 } from "../../core/economyConfig.ts";
@@ -67,10 +69,10 @@ const metaCache = (gTk.__auraTkMetaCache ??= new LRUCache<
   ttl: 10 * 60 * 1000,
 }));
 
-const videoRamCache = (gTk.__auraTkVideoCache ??= new LRUCache<string, Buffer>({
-  max: 35,
-  ttl: 10 * 60 * 1000,
-}));
+// Liberar la caché anterior si el comando se recarga sin reiniciar.
+gTk.__auraTkVideoCache?.clear();
+delete gTk.__auraTkVideoCache;
+const videoRamCache = mediaCaches.TikTok;
 
 function getTempPath(prefix: string, ext: string): string {
   const baseDir = process.env.GLOBAL_CUSTOM_TMP || process.env.TMPDIR || tmpdir();
@@ -444,15 +446,12 @@ export default {
       const videoCacheKey = id ? `id:${id}` : postUrl;
       const cachedVideoBuffer = videoRamCache.get(videoCacheKey);
 
-      let finalVideoFile: string;
+      let video: Buffer | { url: string };
       let cost: number;
 
       if (cachedVideoBuffer) {
-        finalVideoFile = getTempPath("tk_hit", "mp4");
-        await writeFile(finalVideoFile, cachedVideoBuffer);
-        tempFiles.add(finalVideoFile);
-        const charge = await prepareDownloadCharge(ctx, "video", finalVideoFile);
-        cost = charge.cost;
+        video = cachedVideoBuffer;
+        cost = prepareDownloadChargeBySize(ctx, "video", cachedVideoBuffer.length).cost;
       } else {
         const rawFile = await downloadTikTokFile(
           media.urls,
@@ -464,7 +463,8 @@ export default {
         const charge = await prepareDownloadCharge(ctx, "video", rawFile);
         cost = charge.cost;
 
-        finalVideoFile = await ensureAvcOptimal(rawFile);
+        const finalVideoFile = await ensureAvcOptimal(rawFile);
+        video = { url: finalVideoFile };
         tempFiles.add(finalVideoFile);
 
         try {
@@ -499,7 +499,7 @@ export default {
       });
 
       await reply({
-        video: { url: finalVideoFile },
+        video,
         mimetype: "video/mp4",
         fileName: `${safeFileName(title, "tiktok")}.mp4`,
         caption,

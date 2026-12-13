@@ -1,3 +1,4 @@
+import { MessageWindow } from "../core/messageWindow.ts";
 import { socketCache } from "../core/socketCache.ts";
 import makeWASocket, {
   Browsers,
@@ -566,7 +567,7 @@ async function connectSubBot(
   let connectionClosed = false;
   let pairingTimer: NodeJS.Timeout | undefined;
   const knownGroupJids = socketCache<true>(2_000, 60 * 60 * 1000);
-  const seenSocketMessages = socketCache<true>(4_000, 2 * 60 * 1000);
+  const seenSocketMessages = new MessageWindow(4_000);
 
   trackSubbotCache("subs.knownGroupJids", knownGroupJids);
   trackSubbotCache("subs.seenSocketMessages", seenSocketMessages);
@@ -864,7 +865,7 @@ async function connectSubBot(
       if (msgId) {
         const dedupKey = `${message.key?.remoteJid || ""}:${msgId}`;
         if (seenSocketMessages.has(dedupKey)) continue;
-        seenSocketMessages.set(dedupKey, true);
+        seenSocketMessages.add(dedupKey);
         recentMessagesCache.set(`${sessionName}:${dedupKey}`, message.message);
       }
 
