@@ -2,6 +2,7 @@ import type { CommandContext } from "../../types/index.d.ts";
 import { claimGachaDraw, findPendingGachaDraw } from "../../database/gachaDB.ts";
 import { GACHA_COOLDOWNS } from "../../core/gachaRuntime.ts";
 import { getQuotedMessageId } from "../../core/gachaRuntime.ts";
+import { cooldownText } from "../../core/economyConfig.ts";
 import { t } from "../../src/langs/index.ts";
 import { getGachaCharacters } from "../../core/gachaRuntime.ts";
 
@@ -13,6 +14,7 @@ export default {
 	groupOnly: true,
 
 	async run(ctx: CommandContext) {
+    const reject=async(content:Parameters<CommandContext["reply"]>[0])=>{await ctx.reply(content);return false as const;};
     let messageId = getQuotedMessageId(ctx.msg);
     if (!messageId && ctx.args?.length) {
       const supplied = String(ctx.rawText || ctx.args.join(" ")).trim();
@@ -25,38 +27,41 @@ export default {
         item.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase() === search
       ));
       if (matches.length !== 1) {
-        return ctx.reply("✖ Personaje ambiguo o desconocido. Usa su nombre completo.");
+        return reject("✖ Personaje ambiguo o desconocido. Usa su nombre completo.");
       }
       messageId = findPendingGachaDraw(
         ctx.from, ctx.sender, matches[0]!.id,
         variant ? Number(variant[2]) : undefined,
       );
       if (!messageId) {
-        return ctx.reply("✖ No hay una tirada tuya pendiente y vigente de ese personaje.");
+        return reject("✖ No hay una tirada tuya pendiente y vigente de ese personaje.");
       }
     }
     if (!messageId) {
-      return ctx.reply(t("gacha_claim_reply_required", {
+      return reject(t("gacha_claim_reply_required", {
         prefix: ctx.usedPrefix || ctx.prefix || ".",
       }));
     }
 
-		const result = claimGachaDraw(ctx.from, messageId, ctx.sender);
+		const result = claimGachaDraw(ctx.from, messageId, ctx.sender, GACHA_COOLDOWNS.claim);
+    if(result.status==="cooldown")return reject(result.workerPass
+      ?"╭〔 🎟️ 𝐏𝐀𝐒𝐄 𝐆𝐀𝐂𝐇𝐀 〕⬣\n┃ ⏳ Espera "+cooldownText(result.remaining)+" para reclamar.\n┃ Tu carta sigue disponible; responde nuevamente al terminar la espera.\n╰━━━━━━━━━━━━⬣"
+      :t("cmd_espera_value0_para_volver_a_ju_6c3501cc",{value0:cooldownText(result.remaining)}));
 		if (result.status === "not_found") {
-			return ctx.reply(t("gacha_claim_not_found"));
+			return reject(t("gacha_claim_not_found"));
 		}
 
 		if (result.status === "not_drawer") {
-			return ctx.reply(t("gacha_claim_only_drawer"));
+			return reject(t("gacha_claim_only_drawer"));
 		}
 
 		if (result.status === "expired") {
-			return ctx.reply(t("gacha_claim_expired"));
+			return reject(t("gacha_claim_expired"));
 		}
 
 		if (result.status === "already_owned" && result.owner) {
 			const ownerJid = result.owner.user_id;
-			return ctx.reply({
+			return reject({
 				text: t("gacha_claim_already_owned", {
 					user: `@${ownerJid.split("@")[0]}`,
 				}),
@@ -66,7 +71,7 @@ export default {
 
 		if (result.status === "already_resolved") {
 			const ownerJid = result.owner?.user_id;
-			return ctx.reply(
+			return reject(
 				ownerJid
 					? {
 							text: t("gacha_claim_already_resolved_owner", {
@@ -87,7 +92,8 @@ export default {
 			? custom.replaceAll("{user}", "@" + ownerJid.split("@")[0])
 				.replaceAll("{character}", character?.name || result.owner.character_id)
 			: t("gacha_claim_success", { user: "@" + ownerJid.split("@")[0] });
-		return ctx.reply({ text, mentions: [ownerJid] });
+		await ctx.reply({ text: result.workerPass?text+"\n┃ 🎟️ Reclamado con pase Gacha":text, mentions: [ownerJid] });
+    return true;
 	},
 };
 

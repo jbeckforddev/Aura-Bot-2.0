@@ -15,7 +15,7 @@ jobs:
         with:
           node-version: '22'
       - name: Comprobar transacciones Gacha con SQLite aislado
-        run: node scripts/test-gacha-sql.cjs
+        run: node --experimental-strip-types --test scripts/test-gacha-sql.cjs scripts/test-gacha-pass-claim.mjs
       - name: Probar getcode y savefile en directorio aislado
         run: node --experimental-strip-types --test scripts/test-owner-files.mjs scripts/test-owner-file-commands.mjs scripts/test-owner-file-design.mjs scripts/test-owner-code-message.mjs scripts/test-owner-quoted-message.mjs
       - name: Verificar inmunidad de owners y autorizaciones GBAN

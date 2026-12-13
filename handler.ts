@@ -1634,6 +1634,7 @@ async function handleMessageInternal(
     const cooldown = Number(plugin.cooldown);
     // RW manages its own durable free cooldown and optional worker pass.
     const workerAwareRw=plugin.category==="gacha"&&(Array.isArray(plugin.name)?plugin.name[0]:plugin.name)==="rw";
+    const workerAwareClaim=plugin.category==="gacha"&&(Array.isArray(plugin.name)?plugin.name[0]:plugin.name)==="claim";
     let runWorkerPass:(()=>Promise<boolean>)|undefined;
     if(workerAwareRw){
       try{
@@ -1652,7 +1653,7 @@ async function handleMessageInternal(
         return ctx.reply({text:"No se pudo verificar el sorteo Gacha. Intenta nuevamente."});
       }
     }
-    if (Number.isFinite(cooldown) && cooldown > 0 && !workerAwareRw) {
+    if (Number.isFinite(cooldown) && cooldown > 0 && !workerAwareRw && !workerAwareClaim) {
       const commandName = Array.isArray(plugin.name)
         ? plugin.name[0]
         : plugin.name;
@@ -1699,7 +1700,7 @@ async function handleMessageInternal(
     try {
       if (isDownloadCmd) await monitorDownload(cmdName, () => plugin.run(ctx));
       else if(runWorkerPass){if(!await runWorkerPass())return;}
-      else if(workerAwareRw){if(await plugin.run(ctx)===false)return;}
+      else if(workerAwareRw||workerAwareClaim){if(await plugin.run(ctx)===false)return;}
       else await plugin.run(ctx);
       const downloadState = ctx as Record<string, unknown>;
       if (

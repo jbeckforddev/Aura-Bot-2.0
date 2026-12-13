@@ -53,7 +53,7 @@ function commitDraw(ctx:CommandContext,token:string,messageId:string,characterId
   })) return false;
   return editReservation(ctx,token,state=>{
     if(!state.pending||state.pending.messageId!==messageId||Date.now()>=state.pending.until) return false;
-    saveGachaDraw(ctx.from,messageId,ctx.sender,characterId,imageId);
+    saveGachaDraw(ctx.from,messageId,ctx.sender,characterId,imageId,true);
     delete state.pending;
     return true;
   });
@@ -259,7 +259,7 @@ export default {
         finally {
           if(!sent) editReservation(ctx,token,s=>{recoverPass(s,Date.now(),p=>receipt(ctx,p),token);return true;});
         }
-        if(sent) return respond(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim.","Pases restantes al canjear: "+state.tickets]));
+        if(sent) return respond(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim (vigencia: 5m).","Claim de pase: 1m de espera independiente.","Pases restantes al canjear: "+state.tickets]));
         return;
       }
       const activity:string[]=[];
