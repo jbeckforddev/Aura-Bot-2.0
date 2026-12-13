@@ -114,7 +114,7 @@ test("minero rewards at level two and settlement are correct",()=>{
 });
 
 test("long cycles stay significant even with maximum speed",()=>{
-  const expected={minero:[1440,480],hacker:[1200,480],recolector:[960,384],explorador:[1800,720]};
+  const expected={minero:[1440,480],hacker:[1800,720],recolector:[900,360],explorador:[2400,960]};
   for(const kind of Object.keys(WORKERS)){
     const w=newWorker(kind,1000000000);
     assert.equal(interval(kind,w),expected[kind][0]*60000);
@@ -174,11 +174,11 @@ test("exclusive rewards at every upgrade and level; no cross rewards",()=>{
 test("all four workers settle independently; materials survive restart and cannot be collected twice",()=>{
   const now=1000000000,s=readWorkers(null);
   for(const kind of Object.keys(WORKERS))s.roster[kind]=newWorker(kind,now);
-  const due=now+1800*60000;
-  assert.deepEqual(settleWorkers(s,due),{coins:4800,xp:72,tickets:1,materials:8});
-  assert.equal(s.materials,8);
+  const due=now+2400*60000;
+  assert.deepEqual(settleWorkers(s,due),{coins:4800,xp:72,tickets:1,materials:16});
+  assert.equal(s.materials,16);
   const restored=readWorkers(JSON.parse(JSON.stringify(s)));
-  assert.equal(restored.materials,8);
+  assert.equal(restored.materials,16);
   assert.deepEqual(settleWorkers(restored,due),{coins:0,xp:0,tickets:0,materials:0});
   assert.equal(readWorkers({materials:-1}).materials,0);
 });
@@ -191,7 +191,7 @@ test("explorer improved reward respects inventory cap",()=>{
 
 
 test("initial rewards unchanged, maximum rewards tripled and minero cycle eight hours",()=>{
-  const expected={minero:[4800,113400,480,"coins"],hacker:[72,1701,480,"xp"],recolector:[8,189,384,"materials"],explorador:[1,15,720,"tickets"]};
+  const expected={minero:[4800,113400,480,"coins"],hacker:[72,1701,720,"xp"],recolector:[8,189,360,"materials"],explorador:[1,15,960,"tickets"]};
   for(const kind of Object.keys(WORKERS)){
     const w=newWorker(kind,1000000000),[initial,max,minutes,key]=expected[kind];
     assert.equal(workerReward(kind,w)[key],initial);
@@ -208,4 +208,34 @@ test("v3 max speed miner migrates remaining cycle once without duplicating payme
   const due=s.roster.minero.next;
   assert.equal(settleWorkers(s,due).coins,113400);
   assert.equal(settleWorkers(s,due).coins,0);
+});
+
+test("v5 separates simultaneous hires at every common speed rank",()=>{
+  const now=1000000000;
+  for(let speed=0;speed<=5;speed++){
+    const periods=Object.keys(WORKERS).map(kind=>interval(kind,{...newWorker(kind,now),velocidad:speed}));
+    assert.equal(new Set(periods).size,4);
+    assert.ok(periods[2]<periods[0]&&periods[0]<periods[1]&&periods[1]<periods[3]);
+  }
+});
+test("v4 migration preserves accrued payments, fractional progress",()=>{
+  const now=1000000000,minute=60000;
+  const state=readWorkers({roster:{hacker:{level:10,velocidad:5,produccion:5,seguridad:5,next:now-240*minute,cycleVersion:4}}});
+  const w=state.roster.hacker;
+  assert.equal(settleWorkers(state,now).xp,1701);
+  assert.equal(w.next,now+360*minute);
+  assert.equal(w.cycleVersion,CYCLE_VERSION);
+  assert.equal(settleWorkers(state,now).xp,0);
+  assert.equal(settleWorkers(state,w.next).xp,1701);
+  const recolector=readWorkers({roster:{recolector:{level:1,velocidad:5,produccion:0,seguridad:0,next:now+192*minute,cycleVersion:4}}});
+  assert.equal(settleWorkers(recolector,now).materials,0);
+  assert.equal(recolector.roster.recolector.next,now+180*minute);
+});
+test("v3 and v4 retain their distinct original miner intervals",()=>{
+  const now=1000000000,minute=60000;
+  for(const [version,half] of [[3,288],[4,240]]){
+    const state=readWorkers({roster:{minero:{level:1,velocidad:5,produccion:0,seguridad:0,next:now+half*minute,cycleVersion:version}}});
+    settleWorkers(state,now);
+    assert.equal(state.roster.minero.next,now+240*minute);
+  }
 });
