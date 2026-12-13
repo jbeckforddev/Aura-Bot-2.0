@@ -54,7 +54,13 @@ await diag.monitorDownload("mp4", async () => {
 assert.equal(diag.activeDownloadStats().length, 0);
 assert.equal(diag.getRuntimeStats().media.bytes, 1048676);
 assert.equal(diag.getRuntimeStats().media.replyBytes, 2097152);
+const { subRetries, premiumRetries } = await import("../core/reconnectPolicy.ts");
+subRetries.schedule("private-sub", true, () => {}, async () => {});
+premiumRetries.schedule("private-prem", false, () => {}, async () => {});
 const report = await vitals.run(ctx);
+assert.match(report, /Reconexiones pendientes: 2 · por 403: 1/);
+subRetries.reset("private-sub");
+premiumRetries.reset("private-prem");
 assert.match(report, /Mensajes para reenvío: 27/);
 assert.doesNotMatch(report, /private/);
 assert.match(report, /mp4 1.00 MiB/);

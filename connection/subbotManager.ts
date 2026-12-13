@@ -1,3 +1,4 @@
+import { subRetries as retries } from "../core/reconnectPolicy.ts";
 import { MessageWindow } from "../core/messageWindow.ts";
 import { socketCache } from "../core/socketCache.ts";
 import makeWASocket, {
@@ -63,8 +64,6 @@ const CPU_THREADS =
 const activeSubBots = new Map<string, ExtendedWASocket>();
 const pendingRequests = new Map<string, Promise<string>>();
 const connectionsInProgress = new Set<string>();
-const reconnectTimers = new Map<string, NodeJS.Timeout>();
-const reconnectAttempts = new Map<string, number>();
 const managedReconnects = new Map<string, Promise<void>>();
 const subBotLogger = operationLogger.child({ component: "sub-bot" });
 
@@ -78,7 +77,6 @@ const STARTUP_CONCURRENCY = Math.min(6, Math.max(3, Math.floor(CPU_THREADS / 2))
 const STARTUP_STAGGER_MS = 500;
 const WORKER_STEP_DELAY_MS = 350;
 const PAIRING_CODE_REQUEST_DELAY_MS = 2500;
-const MAX_RECONNECT_ATTEMPTS = 6;
 const CLOCK_SKEW_TOLERANCE_SEC = 5;
 const SESSION_ROOT = globalThis.subBotSession ?? "./sessions/subs";
 const PREM_SESSION_ROOT = globalThis.premBotSession ?? "./sessions/prem";
@@ -159,7 +157,7 @@ function processReconnectQueue() {
   }
 }
 
-function enqueueReconnect(task: () => Promise<void>) {
+export function enqueueReconnect(task: () => Promise<void>) {
   reconnectQueue.push(task);
   processReconnectQueue();
 }
@@ -196,12 +194,6 @@ function createBoundedCacheStore(max: number, ttl: number) {
   };
 }
 
-function clearReconnectTimer(sessionName: string) {
-  const timer = reconnectTimers.get(sessionName);
-  if (!timer) return;
-  clearTimeout(timer);
-  reconnectTimers.delete(sessionName);
-}
 
 async function safelyDestroySocket(
   sock?: ExtendedWASocket | null,
@@ -253,8 +245,7 @@ export async function unlinkSubBot(
   targetSocket?: ExtendedWASocket,
   reason: string = "desvinculado",
 ) {
-  clearReconnectTimer(sessionName);
-  reconnectAttempts.delete(sessionName);
+  retries.reset(sessionName);
   connectionsInProgress.delete(sessionName);
 
   const socket = targetSocket || activeSubBots.get(sessionName);
@@ -294,7 +285,7 @@ export async function unlinkSubBot(
 }
 
 async function cleanSubBot(sessionName: string, targetSocket?: ExtendedWASocket) {
-  clearReconnectTimer(sessionName);
+  retries.reset(sessionName);
   connectionsInProgress.delete(sessionName);
 
   const current = activeSubBots.get(sessionName);
@@ -309,44 +300,25 @@ async function cleanSubBot(sessionName: string, targetSocket?: ExtendedWASocket)
   }
 }
 
-function scheduleReconnect(sessionName: string, options: ConnectionOptions) {
-  clearReconnectTimer(sessionName);
-  const attempts = (reconnectAttempts.get(sessionName) ?? 0) + 1;
-  reconnectAttempts.set(sessionName, attempts);
-
-  const jitter = Math.floor(Math.random() * 2500) + 1000;
-  let delayMs: number;
-
-  if (attempts <= MAX_RECONNECT_ATTEMPTS) {
-    delayMs = Math.min(2500 * Math.pow(1.4, attempts - 1), 22000) + jitter;
-    logInfo(
-      `Reconexión ${attempts}/${MAX_RECONNECT_ATTEMPTS} para ${sessionName} en ${Math.round(delayMs / 1000)}s...`,
-      "warn",
-    );
-  } else {
-    delayMs = 3 * 60 * 1000 + jitter;
-    logInfo(
-      `${sessionName} superó ${MAX_RECONNECT_ATTEMPTS} intentos rápidos. Reintentando en segundo plano en ${Math.round(delayMs / 60000)} min...`,
-      "warn",
-    );
-  }
-
-  const timer = setTimeout(() => {
-    reconnectTimers.delete(sessionName);
-    enqueueReconnect(async () => {
+function scheduleReconnect(sessionName: string, options: ConnectionOptions, forbidden = false) {
+  const { attempt, delay } = retries.schedule(
+    sessionName,
+    forbidden,
+    enqueueReconnect,
+    async () => {
+      if (activeSubBots.has(sessionName) || connectionsInProgress.has(sessionName)) return;
       try {
         await connectSubBot(sessionName, options);
       } catch (error) {
-        logInfo(
-          `Falló la reconexión de ${sessionName}: ${String(error)}`,
-          "error",
-        );
+        logInfo(`Falló la reconexión de ${sessionName}: ${String(error)}`, "error");
         scheduleReconnect(sessionName, options);
       }
-    });
-  }, delayMs);
-  timer.unref?.();
-  reconnectTimers.set(sessionName, timer);
+    },
+  );
+  logInfo(
+    `${sessionName}: ${forbidden ? "rechazo 403" : "reconexión"} #${attempt}. Próximo intento en ${Math.ceil(delay / 1000)} s.`,
+    "warn",
+  );
 }
 
 async function connectSubBot(
@@ -360,6 +332,7 @@ async function connectSubBot(
     );
     return activeSubBots.get(sessionName);
   }
+  retries.cancel(sessionName);
   connectionsInProgress.add(sessionName);
 
   const existingSocket = activeSubBots.get(sessionName);
@@ -682,7 +655,7 @@ async function connectSubBot(
       sessionReadyAtSec = markSessionStarted(socket);
       connectionsInProgress.delete(sessionName);
       if (pairingTimer) clearTimeout(pairingTimer);
-      reconnectAttempts.delete(sessionName);
+      retries.reset(sessionName);
       const botJid = jidNormalizedUser(socket.user?.id || "");
       const previousBot = db.getBot(botJid);
       let botId = String(
@@ -760,7 +733,7 @@ async function connectSubBot(
       return;
     }
 
-    if (update.connection !== "close") return;
+    if (update.connection !== "close" || connectionClosed) return;
     connectionClosed = true;
     connectionsInProgress.delete(sessionName);
     knownGroupJids.clear();
@@ -837,8 +810,7 @@ async function connectSubBot(
         "warn",
       );
       deleteActiveSubBot(sessionName, socket);
-      clearReconnectTimer(sessionName);
-      reconnectAttempts.delete(sessionName);
+      retries.reset(sessionName);
       await safelyDestroySocket(socket);
       await options.onDisconnected?.();
       return;
@@ -847,13 +819,12 @@ async function connectSubBot(
     deleteActiveSubBot(sessionName, socket);
     await safelyDestroySocket(socket);
     await options.onDisconnected?.();
-    scheduleReconnect(sessionName, options);
+    scheduleReconnect(sessionName, options, statusCode === DisconnectReason.forbidden);
   });
 
   socket.ev.on("messages.upsert", ({ messages, type }) => {
     if (type !== "notify" || !Array.isArray(messages) || messages.length === 0) return;
     if ((socket as any).isClosed) return;
-    if (socket.user?.id) reconnectAttempts.delete(sessionName);
 
     const minTimestampSec = sessionReadyAtSec - CLOCK_SKEW_TOLERANCE_SEC;
 
@@ -990,8 +961,7 @@ export function forgetActiveSubBot(sessionName: string) {
 }
 
 export async function suspendSubBot(sessionName: string): Promise<void> {
-  clearReconnectTimer(sessionName);
-  reconnectAttempts.delete(sessionName);
+  retries.reset(sessionName);
   await cleanSubBot(sessionName);
 }
 

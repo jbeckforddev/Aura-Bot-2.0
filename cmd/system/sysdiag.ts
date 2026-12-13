@@ -1,3 +1,5 @@
+import { reconnectStats } from "../../core/reconnectPolicy.ts";
+import { getDownloadQueueStatus } from "../../core/downloadUtils.ts";
 import { mediaCacheStats } from "../../core/mediaCache.ts";
 import { downloads } from "../../core/downloadSlots.ts";
 import type { CommandContext } from "../../types/index.d.ts";
@@ -54,7 +56,9 @@ export default {
     const sockets = getActiveBotSockets();
     if (globalThis.mainSocket) sockets.push(globalThis.mainSocket);
     const wa = whatsappStats(sockets);
+    const retries = reconnectStats();
     const jobs = activeDownloadStats();
+    const transfers = getDownloadQueueStatus();
     const {
       media,
       endedAt,
@@ -191,6 +195,7 @@ export default {
             ...jobs
               .slice(0, 5)
               .map((job) => `┃ En curso: ${job.name} · ${job.seconds} s`),
+            `┃ Pesadas: ${downloads.heavyActive}/${downloads.heavyLimit} · a disco: ${transfers.active}/${transfers.maxConcurrent} · en espera: ${transfers.waiting}`,
             `┃ Descargas ahora: ${downloads.active}/${downloads.limit} · en espera: ${downloads.waiting}`,
           ]
         : []),
@@ -200,6 +205,7 @@ export default {
       `┃ 🆔 *PID:* \`${pid}\``,
       `┃ 🟢 *Node.js:* \`${nodeVersion}\` (\`${arch}\`)`,
       `┃ 🤖 *Subbots activos:* \`${fmt(activeSubBots)}\``,
+      `┃ 🔄 Reconexiones pendientes: ${retries.waiting} · por 403: ${retries.forbidden}`,
       `┃ ⏱️ *Uptime proceso:* \`${Math.floor(process.uptime())}s\``,
       `┃ 📊 *CPU (100% por núcleo):* \`${cpuPercent.toFixed(1)}%\``,
       `╰─────────────────────`,

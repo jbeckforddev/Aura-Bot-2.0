@@ -1,3 +1,6 @@
+import { createSlots } from "./downloadSlots.ts";
+import { setTimeout as wait } from "node:timers/promises";
+import { pipeline } from "node:stream/promises";
 import { beginTransfer } from "./diagnostics.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
@@ -99,12 +102,10 @@ export async function requestJson<T = Record<string, unknown>>(
   let lastError: unknown;
   let requestUrl = url;
 
+  const deadline = AbortSignal.timeout(timeout);
+  const requestSignal = signal ? AbortSignal.any([deadline, signal]) : deadline;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const requestSignal = signal
-        ? AbortSignal.any([AbortSignal.timeout(timeout), signal])
-        : AbortSignal.timeout(timeout);
-
       const response = await request(requestUrl, {
         dispatcher: REQUEST_AGENT,
         headers: { ...HEADERS, ...headers },
@@ -118,16 +119,20 @@ export async function requestJson<T = Record<string, unknown>>(
       }
 
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        await response.body.dump().catch(() => undefined);
-        throw new Error(`HTTP ${response.statusCode}`);
+        discard(response.body);
+        const status = response.statusCode;
+        if (status >= 400 && status < 500 && status !== 408 && status !== 429)
+          throw new PermanentDownloadError(`HTTP ${status}`);
+        throw new Error(`HTTP ${status}`);
       }
 
       return (await response.body.json()) as T;
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (requestSignal.aborted || error instanceof PermanentDownloadError)
+        throw error;
       lastError = error;
       if (attempt < 2) {
-        await sleep(400 * 2 ** attempt);
+        await wait(400 * 2 ** attempt, undefined, { signal: requestSignal });
       }
     }
   }
@@ -156,58 +161,27 @@ export async function requestText(
   return response.body.text();
 }
 
-const MAX_CONCURRENT_DOWNLOADS = 8;
-const MAX_QUEUED_DOWNLOADS_BEFORE_NOTICE = 50;
-let activeDownloads = 0;
-const queuedDownloads: Array<() => void> = [];
+const transfers = createSlots(8, 24, 15_000);
 
 export function getDownloadQueueStatus() {
-  const waiting = queuedDownloads.length;
-  const message =
-    activeDownloads >= MAX_CONCURRENT_DOWNLOADS
-      ? `El bot está procesando ${MAX_CONCURRENT_DOWNLOADS} descargas simultáneas. Inténtalo en unos segundos.`
-      : waiting > 0
-        ? `Hay ${waiting} descarga(s) esperando en cola. El bot va a procesarlas en orden.`
-        : null;
-
+  const { active, waiting, limit: maxConcurrent } = transfers;
   return {
-    active: activeDownloads,
+    active,
     waiting,
-    maxConcurrent: MAX_CONCURRENT_DOWNLOADS,
-    message,
+    maxConcurrent,
+    message:
+      active >= maxConcurrent
+        ? "Las transferencias están ocupadas. Inténtalo en unos segundos."
+        : null,
   };
 }
 
-function queueDownload<T>(task: () => Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const run = () => {
-      activeDownloads += 1;
-      task()
-        .then(resolve)
-        .catch(reject)
-        .finally(() => {
-          activeDownloads -= 1;
-          const next = queuedDownloads.shift();
-          if (next) next();
-        });
-    };
+class PermanentDownloadError extends Error {}
 
-    if (activeDownloads < MAX_CONCURRENT_DOWNLOADS) {
-      run();
-      return;
-    }
-
-    if (queuedDownloads.length >= MAX_QUEUED_DOWNLOADS_BEFORE_NOTICE) {
-      reject(
-        new Error(
-          "El bot está saturado con demasiadas descargas en cola. Inténtalo en unos segundos.",
-        ),
-      );
-      return;
-    }
-
-    queuedDownloads.push(run);
-  });
+function discard(body: Readable) {
+  // No descargar el resto de un archivo que ya excede el límite.
+  body.once("error", () => {});
+  body.destroy();
 }
 
 export async function getFileBytes(filePath: string): Promise<number> {
@@ -222,66 +196,34 @@ async function streamBodyToFile(
   body: Readable,
   destPath: string,
   maxBytes: number,
-): Promise<number> {
-  return new Promise<number>((resolve, reject) => {
-    const transfer = beginTransfer();
-    let totalBytes = 0;
-    let settled = false;
-
-    const writer = createWriteStream(destPath, { highWaterMark: 256 * 1024 });
-
-    const fail = (err: Error) => {
-      if (settled) return;
-      settled = true;
-      transfer.end(false);
-      body.destroy();
-      writer.destroy();
-      reject(err);
-    };
-
-    body.on("data", (chunk: Buffer) => {
-      transfer.add(chunk.length);
-      totalBytes += chunk.length;
-      if (totalBytes > maxBytes) {
-        fail(
-          new Error(
-            `El archivo excede el máximo permitido (${formatBytes(maxBytes)}).`,
-          ),
-        );
-        return;
-      }
-      if (!writer.write(chunk)) {
-        body.pause();
-      }
-    });
-
-    writer.on("drain", () => {
-      if (!settled) body.resume();
-    });
-
-    body.on("end", () => {
-      if (!settled) writer.end();
-    });
-
-    body.on("error", (err) => {
-      fail(err instanceof Error ? err : new Error(String(err)));
-    });
-
-    writer.on("error", (err) => {
-      fail(err instanceof Error ? err : new Error(String(err)));
-    });
-
-    writer.on("finish", () => {
-      if (settled) return;
-      settled = true;
-      transfer.end(totalBytes > 0);
-      if (totalBytes <= 0) {
-        reject(new Error("La descarga no devolvió contenido."));
-        return;
-      }
-      resolve(totalBytes);
-    });
-  });
+  signal: AbortSignal,
+): Promise<void> {
+  const transfer = beginTransfer();
+  let total = 0;
+  let complete = false;
+  try {
+    await pipeline(
+      body,
+      async function* (chunks) {
+        for await (const chunk of chunks) {
+          total += chunk.length;
+          transfer.add(chunk.length);
+          if (total > maxBytes) {
+            throw new PermanentDownloadError(
+              `El archivo excede el máximo permitido (${formatBytes(maxBytes)}).`,
+            );
+          }
+          yield chunk;
+        }
+      },
+      createWriteStream(destPath, { highWaterMark: 256 * 1024 }),
+      { signal },
+    );
+    if (!total) throw new Error("La descarga no devolvió contenido.");
+    complete = true;
+  } finally {
+    transfer.end(complete);
+  }
 }
 
 export async function downloadToCache(
@@ -290,9 +232,17 @@ export async function downloadToCache(
   headers: Record<string, string> = {},
   maxBytes = Number.POSITIVE_INFINITY,
 ): Promise<string> {
-  return queueDownload(async () => {
+  // La espera en cola y los reintentos comparten el plazo de esta descarga.
+  const deadline = performance.now() + timeout;
+  const release = await transfers.acquire(false, timeout);
+  if (!release)
+    throw new Error("Cola de transferencias ocupada. Inténtalo de nuevo.");
+  try {
     await ensureCacheDir();
-    const cacheKey = createHash("sha256").update(url).digest("hex").slice(0, 24);
+    const cacheKey = createHash("sha256")
+      .update(url)
+      .digest("hex")
+      .slice(0, 24);
     const uniqueSuffix = randomBytes(4).toString("hex");
     const baseFilePath = path.join(CACHE_DIR, `download-${cacheKey}.bin`);
     const isolatedPath = path.join(
@@ -321,16 +271,23 @@ export async function downloadToCache(
       );
 
       try {
+        const remaining = Math.ceil(deadline - performance.now());
+        if (remaining <= 0)
+          throw new PermanentDownloadError("Tiempo de descarga agotado.");
+        const signal = AbortSignal.timeout(remaining);
         const requestHeaders = resolveRequestHeaders(url, headers);
         const response = await request(url, {
           dispatcher: DOWNLOAD_AGENT,
           headers: requestHeaders,
-          signal: AbortSignal.timeout(timeout),
+          signal,
         });
 
         if (response.statusCode < 200 || response.statusCode >= 300) {
-          await response.body.dump().catch(() => undefined);
-          throw new Error(`Descarga HTTP ${response.statusCode}`);
+          discard(response.body);
+          const status = response.statusCode;
+          if (status < 500 && status !== 408 && status !== 429)
+            throw new PermanentDownloadError(`Descarga HTTP ${status}`);
+          throw new Error(`Descarga HTTP ${status}`);
         }
 
         const contentLengthHeader = response.headers["content-length"];
@@ -341,8 +298,8 @@ export async function downloadToCache(
         if (rawLength) {
           const length = Number(rawLength);
           if (Number.isFinite(length) && length > maxBytes) {
-            await response.body.dump().catch(() => undefined);
-            throw new Error(
+            discard(response.body);
+            throw new PermanentDownloadError(
               `El archivo excede el máximo permitido (${formatBytes(maxBytes)}).`,
             );
           }
@@ -352,6 +309,7 @@ export async function downloadToCache(
           response.body as unknown as Readable,
           partialPath,
           maxBytes,
+          signal,
         );
 
         await rename(partialPath, isolatedPath);
@@ -359,18 +317,28 @@ export async function downloadToCache(
       } catch (error) {
         lastError = error;
         await rm(partialPath, { force: true }).catch(() => undefined);
-        if (attempt < 2) {
-          await sleep(500 * 2 ** attempt);
-        }
+        const delay = 500 * 2 ** attempt;
+        if (
+          error instanceof PermanentDownloadError ||
+          attempt === 2 ||
+          performance.now() + delay >= deadline
+        )
+          break;
+        await sleep(delay);
       }
     }
 
-    throw lastError instanceof Error ? lastError : new Error("Descarga fallida.");
-  });
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Descarga fallida.");
+  } finally {
+    release();
+  }
 }
 
 function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return t("core_sin_limite_141ae2eb");
+  if (!Number.isFinite(bytes) || bytes <= 0)
+    return t("core_sin_limite_141ae2eb");
   const units = ["B", "KB", "MB", "GB", "TB"];
   let value = bytes;
   let unitIndex = 0;

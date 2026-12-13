@@ -381,12 +381,15 @@ export async function CONVERT_TO_AVC(inputPath: string): Promise<string> {
     if (!encodedWithGpu) {
       await rm(outputPath, { force: true }).catch(() => undefined);
 
+      const threads = String(Math.max(1, Math.min(2, Math.floor(hw.cpuThreads / 2))));
       const buildCpuArgs = (copyAudio: boolean) => [
         "-nostats",
         "-loglevel",
         "error",
         "-threads",
-        "0",
+        threads,
+        "-filter_threads",
+        threads,
         "-thread_type",
         "frame+slice",
         "-y",
@@ -403,7 +406,7 @@ export async function CONVERT_TO_AVC(inputPath: string): Promise<string> {
         "-c:v",
         "libx264",
         "-threads",
-        "0",
+        threads,
         "-profile:v",
         "high",
         "-level:v",

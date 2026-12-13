@@ -1,6 +1,6 @@
 import { MessageWindow } from "./core/messageWindow.ts";
 import { workerButtonCommand } from "./core/workerButtonCommand.ts";
-import { downloads } from "./core/downloadSlots.ts";
+import { downloads, heavyDownload } from "./core/downloadSlots.ts";
 import { cleanJid, findParticipant } from "./core/participantIndex.ts";
 import { getReplyPlugins } from "./core/cmdLoader.ts";
 import chalk from "chalk";
@@ -197,21 +197,21 @@ const USER_DB_CACHE = new LRUCache<string, DatabaseUser>({
 const pendingContactUpdates = new Map<string, Record<string, unknown>>();
 let flushContactTimer: NodeJS.Timeout | null = null;
 
-function scheduleContactFlush(database: typeof db) {
+function scheduleContactFlush(database: typeof db, delay = 5000) {
   if (flushContactTimer) return;
   flushContactTimer = setTimeout(() => {
     flushContactTimer = null;
-    flushPendingContacts(database);
-  }, 5000);
+    flushPendingContacts(database, 20);
+    if (pendingContactUpdates.size) scheduleContactFlush(database, 20);
+  }, delay);
   flushContactTimer.unref?.();
 }
 
-export function flushPendingContacts(database: typeof db = db) {
+export function flushPendingContacts(database: typeof db = db, limit = Infinity) {
   if (pendingContactUpdates.size === 0) return;
-  const updates = Array.from(pendingContactUpdates.entries());
-  pendingContactUpdates.clear();
-
-  for (const [sender, nextContact] of updates) {
+  for (const [sender, nextContact] of pendingContactUpdates) {
+    if (limit-- <= 0) break;
+    pendingContactUpdates.delete(sender);
     try {
       database.setUser?.(sender, nextContact);
     } catch {}
@@ -1673,10 +1673,14 @@ async function handleMessageInternal(
       commandCooldowns.set(cooldownKey, now);
     }
 
-    const releaseDownload = isDownloadCmd ? await downloads.acquire() : null;
+    const releaseDownload = isDownloadCmd ? await downloads.acquire(heavyDownload(plugin.name)) : null;
     if (isDownloadCmd && !releaseDownload) {
       rejectedDownload();
       return ctx.reply({ text: "Hay varias descargas en curso. Intenta de nuevo en unos segundos." });
+    }
+    if (releaseDownload && (sock as any).isClosed) {
+      releaseDownload();
+      return;
     }
     const statsSender = key.fromMe ? botJid : sender;
     if (statsSender) {
@@ -1698,8 +1702,13 @@ async function handleMessageInternal(
 
     const start = Date.now();
     try {
-      if (isDownloadCmd) await monitorDownload(cmdName, () => plugin.run(ctx));
-      else if(runWorkerPass){if(!await runWorkerPass())return;}
+      if (isDownloadCmd) {
+        try {
+          await monitorDownload(cmdName, () => plugin.run(ctx));
+        } finally {
+          releaseDownload?.();
+        }
+      } else if(runWorkerPass){if(!await runWorkerPass())return;}
       else if(workerAwareRw||workerAwareClaim){if(await plugin.run(ctx)===false)return;}
       else await plugin.run(ctx);
       const downloadState = ctx as Record<string, unknown>;
@@ -1750,7 +1759,6 @@ async function handleMessageInternal(
         await ctx.reply({ text: ERROR_CMD({ cmdName, errorDetails }) });
       }
     } finally {
-      releaseDownload?.();
       if (
         isGroup &&
         (GROUP_PREFIX_COMMANDS.has(cmdName) ||

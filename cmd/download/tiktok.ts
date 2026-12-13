@@ -37,7 +37,6 @@ interface AuraHwProfile {
   cuda?: boolean;
   h264Nvenc?: boolean;
   runWithGpuSlot?: <T>(task: () => Promise<T>) => Promise<T>;
-  runWithCpuSlot?: <T>(task: () => Promise<T>) => Promise<T>;
 }
 
 interface MediaProbe {
@@ -267,7 +266,7 @@ async function transcodeWithNvenc(
   });
 }
 
-async function ensureAvcOptimal(inputPath: string): Promise<string> {
+export async function ensureAvcOptimal(inputPath: string): Promise<string> {
   const hw = gTk.__AURA_HW__;
   const probe = await probeMedia(inputPath);
 
@@ -285,8 +284,8 @@ async function ensureAvcOptimal(inputPath: string): Promise<string> {
     if (gpuFile) return gpuFile;
   }
 
-  const runCpu = hw?.runWithCpuSlot ?? (<T>(fn: () => Promise<T>) => fn());
-  return runCpu(() => CONVERT_TO_AVC(inputPath));
+  // El conversor ya reserva su cupo de CPU. Reservarlo dos veces bloquea la cola.
+  return CONVERT_TO_AVC(inputPath);
 }
 
 export default {
@@ -343,6 +342,7 @@ export default {
           : url;
 
       if (media.type === "image") {
+        const albumDeadline = performance.now() + 120_000;
         const { audioUrl } = media;
         const targetUrls = media.urls.slice(0, 20);
 
@@ -359,7 +359,9 @@ export default {
             targetUrls,
             IMAGE_DOWNLOAD_CONCURRENCY,
             async (imageUrl) => {
-              const file = await downloadToCache(imageUrl, 45_000);
+              const remaining = Math.ceil(albumDeadline - performance.now());
+              if (remaining <= 0) throw new Error("Tiempo de álbum agotado.");
+              const file = await downloadToCache(imageUrl, Math.min(45_000, remaining));
               tempFiles.add(file);
               return file;
             },

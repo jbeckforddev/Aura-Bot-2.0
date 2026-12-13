@@ -1,3 +1,4 @@
+import { premiumRetries as retries } from "../core/reconnectPolicy.ts";
 import { socketCache } from "../core/socketCache.ts";
 import makeWASocket, {
   Browsers,
@@ -55,6 +56,7 @@ import {
   getActiveSubBots,
   reconnectSubBot,
   runWithReconnectSlot,
+  enqueueReconnect,
   suspendSubBot,
 } from "./subbotManager.ts";
 
@@ -63,8 +65,6 @@ const LEGACY_SESSION_ROOT = globalThis.subBotSession ?? "./sessions/subs";
 const ACTIVE_PREM_BOTS = new Map<string, ExtendedWASocket>();
 const PENDING_PREM_REQUESTS = new Map<string, Promise<string>>();
 const CONNECTIONS_IN_PROGRESS = new Set<string>();
-const RECONNECT_PREM_TIMERS = new Map<string, NodeJS.Timeout>();
-const RECONNECT_PREM_ATTEMPTS = new Map<string, number>();
 const PREM_BOT_LOGGER = operationLogger.child({ component: "prem-bot" });
 const recentMessages = new LRUCache<string, proto.IMessage>({
   max: 1500,
@@ -72,7 +72,6 @@ const recentMessages = new LRUCache<string, proto.IMessage>({
 });
 trackCache("prem.recentMessages", recentMessages);
 const PAIRING_CODE_REQUEST_DELAY_MS = 3000;
-const MAX_RECONNECT_ATTEMPTS = 6;
 
 function deleteActivePremBot(
   sessionName: string,
@@ -141,12 +140,6 @@ async function preparePremSession(sessionName: string): Promise<string> {
   return sessionDir;
 }
 
-function clearReconnectTimer(sessionName: string): void {
-  const timer = RECONNECT_PREM_TIMERS.get(sessionName);
-  if (!timer) return;
-  clearTimeout(timer);
-  RECONNECT_PREM_TIMERS.delete(sessionName);
-}
 
 async function safelyDestroySocket(
   socket?: ExtendedWASocket | null,
@@ -196,7 +189,7 @@ async function cleanPremBot(
   sessionName: string,
   targetSocket?: ExtendedWASocket,
 ): Promise<void> {
-  clearReconnectTimer(sessionName);
+  retries.reset(sessionName);
   CONNECTIONS_IN_PROGRESS.delete(sessionName);
   const current = ACTIVE_PREM_BOTS.get(sessionName);
   const socket = targetSocket ?? current;
@@ -214,8 +207,7 @@ export async function unlinkPremBot(
   targetSocket?: ExtendedWASocket,
   reason = "desvinculado",
 ): Promise<void> {
-  clearReconnectTimer(sessionName);
-  RECONNECT_PREM_ATTEMPTS.delete(sessionName);
+  retries.reset(sessionName);
   CONNECTIONS_IN_PROGRESS.delete(sessionName);
   const socket = targetSocket ?? ACTIVE_PREM_BOTS.get(sessionName);
   deleteActivePremBot(sessionName, socket);
@@ -232,32 +224,25 @@ export async function unlinkPremBot(
   logInfo(`Prem-Bot ${sessionName} eliminado. Motivo: ${reason}.`, "warn");
 }
 
-function scheduleReconnect(
-  sessionName: string,
-  options: ConnectionOptions,
-): void {
-  clearReconnectTimer(sessionName);
-  const attempts = (RECONNECT_PREM_ATTEMPTS.get(sessionName) ?? 0) + 1;
-  RECONNECT_PREM_ATTEMPTS.set(sessionName, attempts);
-  const jitter = Math.floor(Math.random() * 3500) + 1500;
-  const delay =
-    attempts <= MAX_RECONNECT_ATTEMPTS
-      ? Math.min(3000 * Math.pow(1.4, attempts - 1), 25_000) + jitter
-      : 3 * 60 * 1000 + jitter;
-
+function scheduleReconnect(sessionName: string, options: ConnectionOptions, forbidden = false) {
+  const { attempt, delay } = retries.schedule(
+    sessionName,
+    forbidden,
+    enqueueReconnect,
+    async () => {
+      if (ACTIVE_PREM_BOTS.has(sessionName) || CONNECTIONS_IN_PROGRESS.has(sessionName)) return;
+      try {
+        await connectPremBotNow(sessionName, options);
+      } catch (error) {
+        logInfo(`Falló la reconexión de ${sessionName}: ${String(error)}`, "error");
+        scheduleReconnect(sessionName, options);
+      }
+    },
+  );
   logInfo(
-    `Reconexión premium ${attempts}/${MAX_RECONNECT_ATTEMPTS} para ${sessionName} en ${Math.ceil(delay / 1000)} s.`,
+    `${sessionName}: ${forbidden ? "rechazo 403" : "reconexión"} #${attempt}. Próximo intento en ${Math.ceil(delay / 1000)} s.`,
     "warn",
   );
-  const timer = setTimeout(() => {
-    RECONNECT_PREM_TIMERS.delete(sessionName);
-    void connectPremBot(sessionName, options).catch((error) => {
-      logInfo(`Falló la reconexión premium ${sessionName}: ${String(error)}`, "error");
-      scheduleReconnect(sessionName, options);
-    });
-  }, delay);
-  timer.unref?.();
-  RECONNECT_PREM_TIMERS.set(sessionName, timer);
 }
 
 async function connectPremBot(
@@ -274,6 +259,7 @@ async function connectPremBotNow(
   if (CONNECTIONS_IN_PROGRESS.has(sessionName)) {
     return ACTIVE_PREM_BOTS.get(sessionName) ?? null;
   }
+  retries.cancel(sessionName);
   CONNECTIONS_IN_PROGRESS.add(sessionName);
 
   const current = ACTIVE_PREM_BOTS.get(sessionName);
@@ -498,7 +484,7 @@ async function connectPremBotNow(
       connected = true;
       CONNECTIONS_IN_PROGRESS.delete(sessionName);
       if (pairingTimer) clearTimeout(pairingTimer);
-      RECONNECT_PREM_ATTEMPTS.delete(sessionName);
+      retries.reset(sessionName);
       const botJid = jidNormalizedUser(socket.user?.id || "");
       const previous = db.getBot(botJid);
       const tokenId = String(
@@ -577,7 +563,7 @@ async function connectPremBotNow(
       return;
     }
 
-    if (update.connection !== "close") return;
+    if (update.connection !== "close" || closed) return;
     closed = true;
     CONNECTIONS_IN_PROGRESS.delete(sessionName);
     knownGroupJids.clear();
@@ -649,8 +635,7 @@ async function connectPremBotNow(
         "warn",
       );
       deleteActivePremBot(sessionName, socket);
-      clearReconnectTimer(sessionName);
-      RECONNECT_PREM_ATTEMPTS.delete(sessionName);
+      retries.reset(sessionName);
       await safelyDestroySocket(socket);
       await options.onDisconnected?.();
       return;
@@ -659,13 +644,12 @@ async function connectPremBotNow(
     deleteActivePremBot(sessionName, socket);
     await safelyDestroySocket(socket);
     await options.onDisconnected?.();
-    scheduleReconnect(sessionName, options);
+    scheduleReconnect(sessionName, options, statusCode === DisconnectReason.forbidden);
   });
 
   socket.ev.on("messages.upsert", async ({ messages, type }) => {
     const isAppend = type === "append";
     if ((type !== "notify" && !isAppend) || !Array.isArray(messages) || messages.length === 0) return;
-    if (socket.user?.id) RECONNECT_PREM_ATTEMPTS.delete(sessionName);
 
     const nowSec = Math.floor(Date.now() / 1000);
     const validMessages = isAppend

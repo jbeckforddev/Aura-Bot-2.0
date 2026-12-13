@@ -92,6 +92,7 @@ async function getYouTubeMetaData(
         const matchingFallback = fallback?.id === YT_ID ? fallback : undefined;
         const YT_URL = `https://www.youtube.com/watch?v=${YT_ID}`;
         const res = await fetch(YT_URL, {
+            signal: AbortSignal.timeout(12000),
             headers: {
                 "User-Agent": UA,
                 "Accept-Language": "es-ES,es;q=0.9",
@@ -99,6 +100,7 @@ async function getYouTubeMetaData(
             },
         });
         if (!res.ok) {
+            await res.body?.cancel().catch(() => {});
             throw new Error(`HTTP error! status: ${res.status}`);
         }
         const dataHtml = await res.text();
@@ -222,15 +224,19 @@ async function getAudio(url: string): Promise<AudioDownload> {
         `${DL_CONFIG.faaApi.BASE_URL}faa/ytplay?query=${encodeURIComponent(url)}`,
     ]
 
+    const winner = new AbortController();
+    const signal = AbortSignal.any([winner.signal, AbortSignal.timeout(30000)]);
     const fetchAudio = async (apiUrl: string) => {
         try {
             const res = await fetch(apiUrl, {
+                signal,
                 headers: {
                     "User-Agent": UA,
                     "Accept-Language": "es-ES,es;q=0.9",
                 },
             });
             if (!res.ok) {
+                await res.body?.cancel().catch(() => {});
                 throw new Error(`HTTP error! status: ${res.status}`);
             }
             const data = (await res.json()) as AudioDownload;
@@ -252,7 +258,11 @@ async function getAudio(url: string): Promise<AudioDownload> {
         }
     }
 
-    return Promise.any(RaceDLAudioApis.map(fetchAudio));
+    try {
+        return await Promise.any(RaceDLAudioApis.map(fetchAudio));
+    } finally {
+        winner.abort();
+    }
 }
 
 async function getAudioSizeFromUrl(url: string): Promise<number | undefined> {

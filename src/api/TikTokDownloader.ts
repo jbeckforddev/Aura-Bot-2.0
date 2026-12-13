@@ -253,9 +253,12 @@ export async function downloadTikTokFile(
   timeout: number,
   errorMessage: string,
 ): Promise<string> {
+  const deadline = performance.now()+timeout;
   for (const url of new Set(urls)) {
+    const remaining = Math.ceil(deadline-performance.now());
+    if (remaining <= 0) break;
     try {
-      return await downloadToCache(url, timeout);
+      return await downloadToCache(url, remaining);
     } catch {
       // Intenta el siguiente enlace de la misma respuesta.
     }

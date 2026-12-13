@@ -62,11 +62,14 @@ export default {
       };
 
       if (media.type === "image") {
+        const albumDeadline = performance.now() + 120_000;
         const title = media.title || "TikTok image";
         const files: string[] = [];
         let totalCost = 0;
         for (const imageUrl of media.urls.slice(0, 20)) {
-          const file = await downloadToCache(imageUrl, 60000);
+          const remaining = Math.ceil(albumDeadline - performance.now());
+          if (remaining <= 0) throw new Error("Tiempo de álbum agotado.");
+          const file = await downloadToCache(imageUrl, Math.min(60_000, remaining));
           tempFiles.add(file);
           const charge = await prepareDownloadCharge(ctx, "image", file);
           totalCost += charge.cost;

@@ -1,3 +1,4 @@
+import { createSlots } from "./core/downloadSlots.ts";
 import { displayBanner, logInfo } from "./core/logger.ts";
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -51,21 +52,14 @@ export interface HardwareProfile {
 }
 
 function createSemaphore(limit: number) {
-  let active = 0;
-  const queue: Array<() => void> = [];
-  const cap = Math.max(1, limit);
-
+  const slots = createSlots(Math.max(1, limit), 8, 20_000);
   return async function runWithSlot<T>(task: () => Promise<T>): Promise<T> {
-    if (active >= cap) {
-      await new Promise<void>((resolve) => queue.push(resolve));
-    }
-    active++;
+    const release = await slots.acquire();
+    if (!release) throw new Error("Cola de conversión ocupada. Inténtalo de nuevo.");
     try {
       return await task();
     } finally {
-      active--;
-      const next = queue.shift();
-      if (next) next();
+      release();
     }
   };
 }
