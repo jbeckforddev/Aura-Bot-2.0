@@ -1,5 +1,6 @@
 import { prepareWAMessageMedia,generateWAMessage,generateWAMessageFromContent,proto,type WAMessage } from "baileys";
 import { createReadStream } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { CommandContext } from "../types/index.d.ts";
 
@@ -20,10 +21,10 @@ async function workerMedia(ctx:CommandContext,kind:PreviewCard["kind"],preview=t
   if(typeof ctx.sock.waUploadToServer!=="function")return undefined;
   const running=inflight.get(key);if(running)return running;
   const job=(async()=>{
-    const image=createReadStream(resolve(bannerPaths[kind]));
+    const path=resolve(bannerPaths[kind]);
     const media=preview
-      ?(await prepareWAMessageMedia({image},{upload:ctx.sock.waUploadToServer,mediaTypeOverride:"thumbnail-link"})).imageMessage??undefined
-      :(await generateWAMessage(ctx.from,{image},{userJid:ctx.sock.user?.id||ctx.from,upload:ctx.sock.waUploadToServer})).message?.imageMessage??undefined;
+      ?(await prepareWAMessageMedia({image:createReadStream(path)},{upload:ctx.sock.waUploadToServer,mediaTypeOverride:"thumbnail-link"})).imageMessage??undefined
+      :(await generateWAMessage(ctx.from,{image:await readFile(path)},{userJid:ctx.sock.user?.id||ctx.from,upload:ctx.sock.waUploadToServer})).message?.imageMessage??undefined;
     if(media)cache.set(key,{expires:Date.now()+TTL,media});
     return media;
   })();
