@@ -36,6 +36,7 @@ export function createWorkerNoticeStore(db:Database,lookup:(identity:string)=>{o
       return db.prepare(`SELECT * FROM WorkerNotices WHERE due<=? AND bot IN (${bots.map(()=>"?").join(",")}) ORDER BY due LIMIT ?`).all(now,...bots,limit) as WorkerNoticeRow[];
     },
     identity(row:WorkerNoticeRow){return lookup(row.recipient);},
+    isCurrent(row:WorkerNoticeRow){const fresh=get.get(row.owner) as WorkerNoticeRow|undefined;return fresh?.revision===row.revision;},
     defer(row:WorkerNoticeRow,now:number){defer.run(now+5*60000,randomUUID(),row.owner,row.revision);},
     claim(row:WorkerNoticeRow,now:number){
       return db.transaction(()=>{
