@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { db } from "../../database/AuraDB.ts";
 import { getEconomyUser,setEconomyUser } from "../../core/economyConfig.ts";
 import { canGrantGlobalCoins } from "../../core/globalCoinOwnerPolicy.ts";
-import { readWorkers } from "../../core/workerEconomy.ts";
+import { readWorkers,newWorker } from "../../core/workerEconomy.ts";
 import { getGachaCharacters } from "../../core/gachaRuntime.ts";
 import { hasGachaDraw,getGachaOwnership,saveGachaDraw } from "../../database/gachaDB.ts";
 import addcoins from "../../cmd/economy/addcoins.ts";
@@ -57,11 +57,20 @@ export default {
       setEconomyUser(user,{workerEconomy:s});
       await worker.run(make(user,"collect",["cobrar"]));
       assert.equal(wallet().bolsillo,109800);
-      assert.equal(wallet().aura,12);
+      assert.equal(wallet().aura,0);
       await worker.run(make(user,"collect-again",["cobrar"]));
       assert.equal(wallet().bolsillo,109800);
-      const ready=state();ready.tickets=1;ready.lastRedeem=0;
+      const ready=state(),now=Date.now();
+      for(const kind of ["hacker","recolector","explorador"] as const){
+        const w=newWorker(kind,now);w.next=now-1;ready.roster[kind]=w;
+      }
       setEconomyUser(user,{workerEconomy:ready});
+      await worker.run(make(user,"collect-exclusive",["cobrar"]));
+      assert.equal(wallet().bolsillo,109800);assert.equal(wallet().aura,72);
+      assert.equal(state().materials,8);assert.equal(state().tickets,1);
+      await worker.run(make(user,"collect-exclusive-again",["cobrar"]));
+      assert.equal(wallet().bolsillo,109800);assert.equal(wallet().aura,72);
+      assert.equal(state().materials,8);assert.equal(state().tickets,1);
       await worker.run(make(user,"redeem",["canjear"]));
       assert.ok(sentId);assert.equal(state().tickets,0);assert.equal(state().pending,undefined);
       assert.equal(hasGachaDraw(group,sentId,user),true);
@@ -75,7 +84,7 @@ export default {
       await wimage.run(make(other,"view-owned",["Sakura","Miku","#171"]));
       assert.match(typeof last==="string"?last:last.text||last.caption,/Ocupada por/);
     } else if(ctx.args[0]==="restart"){
-      assert.equal(wallet().bolsillo,109800);assert.equal(wallet().aura,12);
+      assert.equal(wallet().bolsillo,109800);assert.equal(wallet().aura,72);assert.equal(state().materials,8);
       assert.equal(state().roster.minero?.velocidad,1);assert.equal(state().tickets,0);
       assert.equal(getGachaOwnership(group,"Sakura Miku",171)?.user_id,user);
       db.setRole(owner,"owner");
