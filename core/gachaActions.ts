@@ -148,7 +148,7 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
           "╭〔 𝐕𝐀𝐑𝐈𝐀𝐍𝐓𝐄𝐒 〕⬣",
           ...variants.map(v=>"┃ "+variantLine(chosen,v,ownerText(v),value=>formatMoney(value,ctx))),
           ...(action==="wimage"?["┃ Imagen de muestra: #"+chosen.id,"┃ Ver otra: "+suffix(ctx,"vw")+" "+c.name+" #ID"]:[]),
-          ...(c.name==="Sakura Miku"?["┃ Art by KEI © Crypton Future Media, INC. www.piapro.net"]:[]),
+          ...(chosen.artist?["┃ Arte: "+chosen.artist,"┃ "+(chosen.artSource||"")]:[]),
           "╰━━━━━━━━━━━━⬣",
         ].join("\n");
         if(action==="wimage") {
@@ -176,6 +176,7 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
                 "┃ ✦ Valor: "+formatMoney(v.value,ctx),
                 "┃ ✦ Votos: "+votes,
                 "┃ "+(v.owner?"🔒":"🔓")+" Estado: "+ownerText(v),
+                ...(v.artist?["┃ ✦ Arte: "+v.artist,"┃ "+(v.artSource||"")]:[]),
                 "╰━━━━━━━━━━━━⬣"
               ].join("\n"),
               buttonId:suffix(ctx,"vw")+" "+c.name+" #"+v.id+" --single",
@@ -184,7 +185,7 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
             if(await sendGachaCarousel(ctx,title,cards))return;
           }
           if(text.length>900) {
-            try { await ctx.reply({image:{url:chosen.url},caption:c.name+" · #"+chosen.id+" · "+chosen.rarity}); }
+            try { await ctx.reply({image:{url:chosen.url},caption:c.name+" · #"+chosen.id+" · "+chosen.rarity+(chosen.artist?"\nArte: "+chosen.artist+" · "+(chosen.artSource||""):"")}); }
             catch { return reply(ctx,text+"\nImagen no disponible temporalmente.",mentions); }
             return reply(ctx,text,mentions);
           }

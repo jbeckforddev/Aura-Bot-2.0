@@ -21,6 +21,8 @@ export interface GachaCharacter {
 export interface GachaImageVariant {
   id: number;
   url: string;
+  artist?: string;
+  artSource?: string;
   rarity?: GachaRarity;
   type?: string;
   source?: string;
@@ -86,6 +88,8 @@ function loadCharacters(): GachaCharacter[] {
       const source = imageData.source ?? imageData.sourge;
       return [{
         id: imageId, url,
+        ...(typeof imageData.artist === "string" ? {artist:imageData.artist} : {}),
+        ...(typeof imageData.artSource === "string" ? {artSource:imageData.artSource} : {}),
         ...(imageRarity ? { rarity: normalizeRarity(imageRarity) } : {}),
         ...(typeof imageData.type === "string" && imageData.type.trim() ? {type:imageData.type.trim()} : {}),
         ...(typeof source === "string" && source.trim() ? {source:source.trim()} : {}),
@@ -123,7 +127,8 @@ export function getGachaCatalogStats() {
 }
 
 export function gachaImageAllowed(characterId:string):boolean {
-  return characterId !== "Sakura Miku" || process.env.AURA_SAKURA_MIKU_IMAGE_AUTHORIZED === "1";
+  // Artwork is included for noncommercial use; deployments may explicitly disable it.
+  return characterId !== "Sakura Miku" || process.env.AURA_SAKURA_MIKU_IMAGE_AUTHORIZED !== "0";
 }
 export function getGachaCharacters(): GachaCharacter[] {
   return CHARACTERS;

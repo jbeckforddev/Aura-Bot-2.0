@@ -2,7 +2,7 @@ import type { GachaCharacter, GachaImageVariant } from "./gachaRuntime.ts";
 
 export function variantDetails(character:GachaCharacter,image:GachaImageVariant,votes:number) {
   return {
-    id:image.id,url:image.url,
+    id:image.id,url:image.url,artist:image.artist,artSource:image.artSource,
     rarity:image.rarity??character.rarity,
     type:image.type??character.type,
     source:image.source??character.source??"Sin serie",
