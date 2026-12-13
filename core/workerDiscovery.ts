@@ -1,5 +1,5 @@
 import { generateWAMessageFromContent, prepareWAMessageMedia, type proto } from "baileys";
-import { withEconomyTransaction, syncWorkerNotices, db } from "../database/AuraDB.ts";
+import { withEconomyTransaction, db } from "../database/AuraDB.ts";
 import { getEconomyUser, setEconomyUser, formatMoney } from "./economyConfig.ts";
 import { grantWorkerDiscovery, type WorkerGrantedCard, type WorkerGrantReceipt, type getGachaClaimedCards } from "../database/gachaDB.ts";
 import { getGachaCharacters, gachaImageAllowed, type GachaCharacter } from "./gachaRuntime.ts";
@@ -46,7 +46,7 @@ export function settleCollector(identity:string,now:number){
     if(!state.roster.recolector)return {materials:0};
     const before=JSON.stringify(state);
     const payout=settleWorkers(state,now,true);
-    enableWorkerJackpots(state);
+    enableWorkerJackpots({...state,roster:{recolector:state.roster.recolector}});
     if(before!==JSON.stringify(state))setEconomyUser(identity,{...user,workerEconomy:state});
     return payout;
   });
