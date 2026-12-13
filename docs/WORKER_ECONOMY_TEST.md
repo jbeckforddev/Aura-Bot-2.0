@@ -51,3 +51,6 @@ Info/mejorar generales muestran estado, recompensa, ciclo, próximo pago, nivele
 
 ## Repetir compras y mejoras por botón
 Una operación exitosa iniciada por `worker accion` incluye un único botón para el siguiente rango del mismo atributo o nivel, con coste recalculado. Contratar continúa con Subir nivel; máximo, errores y comandos manuales no ofrecen repetición. El botón conserva propietario y rango esperado para prevenir cobros por tarjetas antiguas. La confirmación interactiva utiliza una imagen real del trabajador reutilizando la caché del carrusel; no se mezcla extendedTextMessage con nativeFlow. Si el envío falla, se usa el LinkPreview normal con comando manual. Verificar render en WhatsApp.
+
+## Confirmaciones con LinkPreview real, sin adjuntos
+Se sustituye el encabezado multimedia de las confirmaciones por el mismo extendedTextMessage/thumbnail-link de `.worker`. Una compra o mejora por botón que admita continuación envía el recibo con LinkPreview y un segundo mensaje interactivo breve, sin medios, que contiene únicamente la acción siguiente. No se repite el recibo. Si falla el botón, se ofrece su comando protegido en texto; no se vuelve a ejecutar la operación. Los comandos manuales y los máximos siguen enviando un solo mensaje. El carrusel conserva sus imágenes compatibles. La entrega visual en WhatsApp requiere prueba real.
