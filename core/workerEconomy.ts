@@ -2,9 +2,9 @@ import { createHmac, randomBytes } from "node:crypto";
 // Pure worker progression; timestamps are persisted, not scheduled per socket.
 export const WORKERS = {
   minero: { label: "⛏️ Minero", cost: 30000, minutes: 1440, coins: 6000, xp: 0, materials: 0, tickets: 0, upgrades: ["Transporte", "Excavadora", "Blindaje"] },
-  hacker: { label: "💻 Hacker", cost: 35000, minutes: 1200, coins: 0, xp: 90, materials: 0, tickets: 0, upgrades: ["Procesador", "Servidor", "Cifrado"] },
-  recolector: { label: "🎒 Recolector", cost: 20000, minutes: 960, coins: 0, xp: 0, materials: 10, tickets: 0, upgrades: ["Mochila", "Herramientas", "Radar"] },
-  explorador: { label: "🎴 Explorador", cost: 45000, minutes: 1800, coins: 0, xp: 0, materials: 0, tickets: 1, upgrades: ["Mapa", "Brújula", "Equipo"] },
+  hacker: { label: "💻 Hacker", cost: 35000, minutes: 1800, coins: 0, xp: 90, materials: 0, tickets: 0, upgrades: ["Procesador", "Servidor", "Cifrado"] },
+  recolector: { label: "🎒 Recolector", cost: 20000, minutes: 900, coins: 0, xp: 0, materials: 10, tickets: 0, upgrades: ["Mochila", "Herramientas", "Radar"] },
+  explorador: { label: "🎴 Explorador", cost: 45000, minutes: 2400, coins: 0, xp: 0, materials: 0, tickets: 1, upgrades: ["Mapa", "Brújula", "Equipo"] },
 } as const;
 export const UPGRADES = ["velocidad","produccion","seguridad"] as const;
 export type WorkerKind = keyof typeof WORKERS;
@@ -26,8 +26,9 @@ export function recoverPass(state:WorkerState,now:number,hasDraw:(p:WorkerPendin
   return refund;
 }
 export const MAX_LEVEL = 10;
-export const CYCLE_VERSION = 4;
+export const CYCLE_VERSION = 5;
 export const SPEED_REDUCTIONS = [0,14,28,42,51,60] as const;
+const V3_V4_MINUTES:Record<WorkerKind,number> = {minero:1440,hacker:1200,recolector:960,explorador:1800};
 const V2_MINUTES:Record<WorkerKind,number> = {minero:720,hacker:840,recolector:360,explorador:1200};
 const LEGACY_MINUTES:Record<WorkerKind,number> = {minero:180,hacker:120,recolector:240,explorador:480};
 export const MAX_TICKETS = 15;
@@ -93,8 +94,8 @@ export function readWorkers(raw:unknown):WorkerState {
   return {roster,materials,tickets:Number.isSafeInteger(tickets)?Math.min(MAX_TICKETS,Math.max(0,tickets)):0,lastRedeem:Number.isSafeInteger(lastRedeem)&&lastRedeem>=0?lastRedeem:0,...(pending?{pending}:{})};
 }
 export function workerCyclePeriod(kind:WorkerKind,w:Worker):number{
-  return w.cycleVersion===CYCLE_VERSION?interval(kind,w):w.cycleVersion===3
-      ?Math.round(WORKERS[kind].minutes*60000*(100-(SPEED_REDUCTIONS[w.velocidad]??0))/100)
+  return w.cycleVersion===CYCLE_VERSION?interval(kind,w):w.cycleVersion===4||w.cycleVersion===3
+      ?(w.cycleVersion===4&&kind==="minero"&&w.velocidad===5?V3_V4_MINUTES[kind]*60000/3:Math.round(V3_V4_MINUTES[kind]*60000*(100-(SPEED_REDUCTIONS[w.velocidad]??0))/100))
       :w.cycleVersion===2
       ?Math.round(V2_MINUTES[kind]*60000*(100-w.velocidad*6)/100)
       :Math.round(LEGACY_MINUTES[kind]*60000*(100-w.velocidad*8)/100);
