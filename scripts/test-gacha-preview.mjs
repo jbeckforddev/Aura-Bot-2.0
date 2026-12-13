@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { variantDetails,selectPreview,variantLine } from "../core/gachaPreview.ts";
+import { variantDetails,selectPreview,variantLine,parsePreviewMode,carouselOrder } from "../core/gachaPreview.ts";
 const character={id:"Miku Nakano",name:"Miku Nakano",rarity:"Mítico",type:"Support",source:"Gotoubun no Hanayome",value:4500,images:[]};
 const cards=Array.from({length:10},(_,i)=>({...variantDetails(character,{id:21+i,url:"https://example.test/"+i},0),owner:i===0?{legacy:true}:undefined}));
 test("random selects any ID; explicit and legacy selections remain exact",()=>{
@@ -16,4 +16,13 @@ test("rarity is always shown but common data is not repeated",()=>{
 });
 test("votes apply consistently to a variant's displayed value",()=>{
   assert.equal(variantDetails(character,{id:21,url:"https://example.test/a"},2).value,4700);
+});
+
+test("carousel is default; flags are removed before character lookup",()=>{
+  assert.deepEqual(parsePreviewMode("Miku Nakano --carousel"),{query:"Miku Nakano",single:false,textOnly:false});
+  assert.deepEqual(parsePreviewMode("Miku Nakano #25 --single"),{query:"Miku Nakano #25",single:true,textOnly:false});
+  assert.equal(parsePreviewMode("Miku Nakano --text").textOnly,true);
+});
+test("all ten cards appear once, starting at the selected random ID",()=>{
+  assert.deepEqual(carouselOrder(cards,29).map(c=>c.id),[29,30,21,22,23,24,25,26,27,28]);
 });

@@ -24,3 +24,14 @@ export function variantLine(reference:VariantDetails,variant:VariantDetails,stat
   values.push(status);
   return values.join(" · ");
 }
+
+export function parsePreviewMode(query:string){
+  const tokens=query.trim().split(/\s+/);
+  const single=tokens.includes("--single")||tokens.includes("--text");
+  return {query:tokens.filter(t=>!["--single","--text","--carousel"].includes(t)).join(" ").trim(),single,textOnly:tokens.includes("--text")};
+}
+export function carouselOrder<T extends {id:number}>(variants:readonly T[],chosenId:number):T[]{
+  const index=variants.findIndex(v=>v.id===chosenId);
+  if(index<0)return variants.slice(0,10);
+  return [...variants.slice(index),...variants.slice(0,index)].slice(0,10);
+}

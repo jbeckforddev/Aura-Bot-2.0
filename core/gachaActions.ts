@@ -6,7 +6,8 @@ import { economyTarget } from "./economyRuntime.ts";
 import { getTargetJids } from "./groupUtils.ts";
 import { formatMoney } from "./economyConfig.ts";
 import { getGachaCharacters, gachaImageAllowed, type GachaCharacter } from "./gachaRuntime.ts";
-import { selectPreview, variantDetails, variantLine } from "./gachaPreview.ts";
+import { selectPreview, variantDetails, variantLine, parsePreviewMode, carouselOrder } from "./gachaPreview.ts";
+import { sendGachaCarousel } from "./gachaCarousel.ts";
 import {
   acceptTrade, deleteFavorite, deleteOwnedCard, getFavorite, getClaimMessage, favoriteRankings,
   giveCards, imageKey, listOwned, listSales, makeTrade, purchaseCard,
@@ -117,8 +118,9 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
       }
       case "winfo":
       case "wimage": {
-        if(!query) return reply(ctx,"Uso: "+suffix(ctx,action)+" <personaje> [#ID]");
-        const {term,image}=readQuery(query);
+        const mode=parsePreviewMode(query);
+        if(!mode.query) return reply(ctx,"Uso: "+suffix(ctx,action)+" <personaje> [#ID] [--single|--text|--carousel]");
+        const {term,image}=readQuery(mode.query);
         const c=character(term);
         const votes=voteCount(ctx.from,c.id);
         const variants=c.images.map(i=>({
@@ -151,6 +153,18 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
         ].join("\n");
         if(action==="wimage") {
           if(!gachaImageAllowed(c.id)) return reply(ctx,text+"\nImagen oficial: https://piapro.net/intl/en_character.html",mentions);
+          if(mode.textOnly)return reply(ctx,text,mentions);
+          if(!mode.single&&image===null&&variants.length>1){
+            const order=carouselOrder(variants,chosen.id);
+            const title="╭〔 🎴 "+fytBold(c.name.toUpperCase())+" 〕━⬣\n┃ Variantes: "+variants.length+" · Libres: "+free+"/"+variants.length+"\n┃ Desliza para consultar cada carta.\n╰━━━━━━━━━━━━⬣";
+            const cards=order.map(v=>({
+              id:v.id,url:v.url,title:c.name+" · #"+v.id,
+              body:["Rareza: "+v.rarity,"Serie: "+v.source,"Tipo: "+v.type,"Valor: "+formatMoney(v.value,ctx),"Votos: "+votes,"Estado: "+ownerText(v)].join("\n"),
+              buttonId:suffix(ctx,"vw")+" "+c.name+" #"+v.id+" --single",
+              ownerJid:v.owner?.user_id
+            }));
+            if(await sendGachaCarousel(ctx,title,cards))return;
+          }
           if(text.length>900) {
             try { await ctx.reply({image:{url:chosen.url},caption:c.name+" · #"+chosen.id+" · "+chosen.rarity}); }
             catch { return reply(ctx,text+"\nImagen no disponible temporalmente.",mentions); }
