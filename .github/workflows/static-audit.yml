@@ -21,7 +21,7 @@ jobs:
       - name: Verificar inmunidad de owners y autorizaciones GBAN
         run: node --experimental-strip-types --test scripts/test-antiraid-owners.mjs
       - name: Probar progresión y pagos de trabajadores
-        run: node --experimental-strip-types --test scripts/test-worker-economy.mjs scripts/test-worker-jackpot.mjs scripts/test-worker-discovery.mjs
+        run: node --experimental-strip-types --test scripts/test-worker-economy.mjs scripts/test-worker-jackpot.mjs scripts/test-worker-discovery.mjs scripts/test-worker-auto.mjs
       - name: Probar autorización exclusiva de owners globales para Addcoins
         run: node --experimental-strip-types --test scripts/test-global-coin-owner.mjs
       - name: Probar recibos y transacciones Worker con SQLite aislado

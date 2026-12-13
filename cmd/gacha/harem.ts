@@ -3,6 +3,7 @@ import { getGachaHarem } from "../../database/gachaDB.ts";
 import { cleanJid, getTargetJids } from "../../core/groupUtils.ts";
 import { GachaCharacters } from "../../src/GachaCharacters/index.ts";
 import { t } from "../../src/langs/index.ts";
+import { discoveryAllowed, settleCollector, deliverWorkerDiscovery } from "../../core/workerDiscovery.ts";
 
 const PAGE_SIZE = 10;
 
@@ -23,6 +24,11 @@ export default {
     const userId = rawTarget.endsWith("@lid")
       ? cleanJid((await ctx.resolveLid(rawTarget).catch(() => rawTarget)) || rawTarget)
       : rawTarget;
+    // Self queries can drain a pending batch; never collect on behalf of another user.
+    if((rawTarget===cleanJid(ctx.sender)||userId===cleanJid(ctx.sender))&&discoveryAllowed(ctx.from)){
+      settleCollector(ctx.sender,Date.now());
+      deliverWorkerDiscovery(ctx.sender,ctx.from,userId);
+    }
     const entries = getGachaHarem(ctx.from, userId);
     const market = await import("../../database/gachaMarketDB.ts").catch(() => null);
     const cardValue = (id: string) =>

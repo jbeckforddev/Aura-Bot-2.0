@@ -2,10 +2,11 @@ import type { CommandContext } from "../../types/index.d.ts";
 import {
 	getGachaHarem,
 	getLastGachaClaimAt,
-	getLastGachaDrawAt,
 } from "../../database/gachaDB.ts";
 import { GACHA_COOLDOWNS } from "../../core/gachaRuntime.ts";
 import { cooldownText } from "../../core/economyConfig.ts";
+import { economyUser } from "../../core/economyRuntime.ts";
+import { readWorkers } from "../../core/workerEconomy.ts";
 import { getGachaCatalogStats } from "../../core/gachaRuntime.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { GachaCharacters } from "../../src/GachaCharacters/index.ts";
@@ -24,7 +25,8 @@ export default {
 		const collectionValue = collection.reduce((total, entry) => total + Number(GachaCharacters[entry.character_id]?.value || 0) + (market?.voteCount(ctx.from, entry.character_id) || 0) * 100,0,);
 		const catalog = getGachaCatalogStats();
 
-		const lastDrawAt = getLastGachaDrawAt(ctx.from, ctx.sender);
+		const state=readWorkers(economyUser(ctx).workerEconomy);
+    const lastDrawAt=state.freeDraws?.[ctx.from]??0;
 		const lastClaimAt = getLastGachaClaimAt(ctx.from, ctx.sender);
 
 		const remaining = lastDrawAt
@@ -44,6 +46,7 @@ export default {
 			"",
 			`┣━━〔 ⏳ ${fytBold(t("gacha_info_cooldown_section"))} 〕━━⬣`,
 			`┃ ➪ *${prefix}rw:* ${RW_COOLDOWN}`,
+      `┃ 🎟️ Pases Gacha: ${state.tickets} · uso automático con ${prefix}rw`,
 			`┃ ➪ *${prefix}claim:* ${CLAIM_COOLDOWN}`,
 			"",
 			`┣━━〔 👑 ${fytBold(t("gacha_info_collection_section"))} 〕━━⬣`,

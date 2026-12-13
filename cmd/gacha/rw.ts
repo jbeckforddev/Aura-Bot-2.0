@@ -26,7 +26,7 @@ export default {
 	description: t("gacha_rw_description"),
 	groupOnly: true,
 
-	async run(ctx: CommandContext, commitDraw?: (messageId:string,characterId:string,imageId:number)=>boolean) {
+	async run(ctx: CommandContext, commitDraw?: (messageId:string,characterId:string,imageId:number)=>boolean, passesRemaining?:number) {
 		const claimedCards = getGachaClaimedCards(ctx.from);
 		const claimedImages = new Map<string, Set<number>>();
 		const legacyClaimedCharacters = new Set<string>();
@@ -81,6 +81,7 @@ export default {
 				: []),
 			`┃ ✦ ${t("gacha_value_label")}: ${currentValue}`,
 			`┃ ✦ ${t("gacha_status_label")}: ${t("gacha_status_free")}`,
+      ...(passesRemaining===undefined?[]:[`┃ 🎟️ Pase Gacha utilizado · Restantes: ${passesRemaining}`]),
       ...(image.artist ? ["┃ Arte: "+image.artist, "┃ "+(image.artSource||"")] : []),
 			`╰━━━━━━━━━━━━⬣`,
 		].join("\n");
