@@ -126,12 +126,14 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
         if(image===-1&&!selected.length) throw new Error("No hay propiedad antigua para este personaje.");
         const votes=voteCount(ctx.from,c.id);
         const free=variants.filter(v=>!v.owner).length;
-        const display=action==="wimage"&&image===null&&chosen?variants.filter(v=>v.id===chosen.id):selected;
+        // A character lookup shows every registered variant; #ID narrows ownership only.
+        const display=selected;
         const mentions=[...new Set(display.flatMap(v=>v.owner?[v.owner.user_id]:[]))];
         const text=[
           "╭〔 🎴 "+fytBold(c.name.toUpperCase())+" 〕━⬣",
           "┃ Serie: "+(c.source||"Sin serie"),
           "┃ Rareza: "+c.rarity,
+          "┃ Variantes: "+variants.length,
           "┃ Tipo: "+c.type,
           "┃ Valor: "+formatMoney(c.value+votes*100,ctx),
           "┃ Votos: "+votes,
@@ -139,8 +141,8 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
           "┃ Estado: "+(free===0?"Ocupado":free===variants.length?"Disponible":"Parcialmente ocupado"),
           "╰━━━━━━━━━━━━⬣",
           "╭〔 𝐏𝐑𝐎𝐏𝐈𝐄𝐃𝐀𝐃 〕⬣",
-          ...display.map(v=>"┃ #"+(v.owner?.legacy?"antiguo":v.id)+" · "+(v.owner?"Ocupada por "+tag(v.owner.user_id):"Libre")),
-          ...(action==="wimage"&&image===null?["┃ Todas las variantes: "+suffix(ctx,"winfo")+" "+c.name]:[]),
+          ...display.map(v=>"┃ #"+v.id+" · "+(v.owner?"Ocupada por "+tag(v.owner.user_id)+(v.owner.legacy?" (propiedad antigua)":""):"Libre")),
+          ...(action==="wimage"&&image===null&&chosen?["┃ Imagen de muestra: #"+chosen.id,"┃ Ver otra: "+suffix(ctx,"vw")+" "+c.name+" #ID"]:[]),
           ...(c.name==="Sakura Miku"?["┃ Art by KEI © Crypton Future Media, INC. www.piapro.net"]:[]),
           "╰━━━━━━━━━━━━⬣",
         ].join("\n");
