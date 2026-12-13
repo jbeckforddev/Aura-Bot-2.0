@@ -28,10 +28,10 @@ export async function sendGachaCarousel(ctx:CommandContext,body:string,entries:r
       cards.push(I.create({
         header:I.Header.create({title:item.title,hasMediaAttachment:true,imageMessage}),
         body:I.Body.create({text:item.body}),
-        footer:I.Footer.create({text:"Aura Reed · Gacha"}),
+        footer:I.Footer.create({text:"╰〔 ⚡ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣"}),
         ...(item.ownerJid?{contextInfo:{mentionedJid:[item.ownerJid]}}:{}),
         nativeFlowMessage:I.NativeFlowMessage.create({
-          buttons:[{name:"quick_reply",buttonParamsJson:JSON.stringify({display_text:"Ver ficha",id:item.buttonId})}],
+          buttons:[{name:"quick_reply",buttonParamsJson:JSON.stringify({display_text:"🎴 Ver ficha",id:item.buttonId})}],
           messageParamsJson:"{}",messageVersion:2
         })
       }));
@@ -39,7 +39,7 @@ export async function sendGachaCarousel(ctx:CommandContext,body:string,entries:r
     const interactive=I.create({
       body:I.Body.create({text:body}),
       header:I.Header.create({hasMediaAttachment:false}),
-      footer:I.Footer.create({text:"Desliza horizontalmente · Ver ficha para ampliar"}),
+      footer:I.Footer.create({text:"𝐆𝐀𝐂𝐇𝐀 · Desliza para ver más"}),
       carouselMessage:I.CarouselMessage.create({cards,messageVersion:1,carouselCardType:1})
     });
     const message=generateWAMessageFromContent(ctx.from,{

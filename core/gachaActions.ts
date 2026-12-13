@@ -156,10 +156,28 @@ export async function runGachaAction(ctx:CommandContext,action:string):Promise<u
           if(mode.textOnly)return reply(ctx,text,mentions);
           if(!mode.single&&image===null&&variants.length>1){
             const order=carouselOrder(variants,chosen.id);
-            const title="╭〔 🎴 "+fytBold(c.name.toUpperCase())+" 〕━⬣\n┃ Variantes: "+variants.length+" · Libres: "+free+"/"+variants.length+"\n┃ Desliza para consultar cada carta.\n╰━━━━━━━━━━━━⬣";
-            const cards=order.map(v=>({
-              id:v.id,url:v.url,title:c.name+" · #"+v.id,
-              body:["Rareza: "+v.rarity,"Serie: "+v.source,"Tipo: "+v.type,"Valor: "+formatMoney(v.value,ctx),"Votos: "+votes,"Estado: "+ownerText(v)].join("\n"),
+            const title=[
+              "╭〔 🎴 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕━⬣",
+              "┃ "+fytBold(c.name.toUpperCase()),
+              "╰━━━━━━━━━━━━⬣",
+              "┃ ✦ Variantes: "+variants.length,
+              "┃ ✦ Libres: "+free+"/"+variants.length,
+              "┃ ✦ Desliza para ver las cartas",
+              "╰〔 ⚡ 𝐆𝐀𝐂𝐇𝐀 〕⬣"
+            ].join("\n");
+            const cards=order.map((v,index)=>({
+              id:v.id,url:v.url,title:"🎴 "+fytBold(c.name.toUpperCase())+" · #"+v.id,
+              body:[
+                "╭〔 𝐅𝐈𝐂𝐇𝐀 𝐃𝐄 𝐂𝐀𝐑𝐓𝐀 〕⬣",
+                "┃ ✦ ID: #"+v.id+" · "+(index+1)+"/"+order.length,
+                "┃ ✦ Rareza: "+v.rarity,
+                "┃ ✦ Tipo: "+v.type,
+                "┃ ✦ Serie: "+v.source,
+                "┃ ✦ Valor: "+formatMoney(v.value,ctx),
+                "┃ ✦ Votos: "+votes,
+                "┃ "+(v.owner?"🔒":"🔓")+" Estado: "+ownerText(v),
+                "╰━━━━━━━━━━━━⬣"
+              ].join("\n"),
               buttonId:suffix(ctx,"vw")+" "+c.name+" #"+v.id+" --single",
               ownerJid:v.owner?.user_id
             }));
