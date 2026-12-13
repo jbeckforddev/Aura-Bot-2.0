@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS GachaDraws (
   status TEXT NOT NULL DEFAULT 'pending',
   created_at INTEGER NOT NULL,
   claimed_at INTEGER,
+  worker_pass INTEGER NOT NULL DEFAULT 0 CHECK(worker_pass IN (0,1)),
   UNIQUE(group_id, message_id)
 );
 
@@ -64,6 +65,10 @@ CREATE TABLE IF NOT EXISTS GachaOwnership (
     );
   }
 
+  if (!drawColumns.some((column) => column.name === "worker_pass")) {
+    db_instance.exec("ALTER TABLE GachaDraws ADD COLUMN worker_pass INTEGER NOT NULL DEFAULT 0 CHECK(worker_pass IN (0,1))");
+  }
+
   db_instance.exec(`
 CREATE TABLE IF NOT EXISTS GachaImageOwnership (
   group_id TEXT NOT NULL,
@@ -79,10 +84,11 @@ CREATE TABLE IF NOT EXISTS GachaImageOwnership (
   // Los índices se crean únicamente después de que existan las tablas.
   db_instance.exec(`
 CREATE INDEX IF NOT EXISTS idx_gachadraws_user ON GachaDraws(user_id);
+CREATE INDEX IF NOT EXISTS idx_gachadraws_normal_claim ON GachaDraws(group_id,user_id,claimed_at) WHERE worker_pass=0 AND status='claimed';
 CREATE INDEX IF NOT EXISTS idx_gachaowner_user ON GachaOwnership(user_id);
 CREATE INDEX IF NOT EXISTS idx_gachaimgowner_user ON GachaImageOwnership(user_id);
 `);
-})();
+}).immediate();
 
 export interface GachaOwnership {
   group_id: string;
@@ -126,6 +132,7 @@ interface GachaDraw {
   image_id: number;
   status: string;
   created_at: number;
+  worker_pass: number;
 }
 
 export function getGachaOwnership(
@@ -172,12 +179,13 @@ export function saveGachaDraw(
   userId: string,
   characterId: string,
   imageId: number,
+  workerPass = false,
 ): void {
   db_instance
     .prepare(
-      "INSERT INTO GachaDraws (group_id, message_id, user_id, character_id, image_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO GachaDraws (group_id, message_id, user_id, character_id, image_id, created_at, worker_pass) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
-    .run(groupId, messageId, userId, characterId, imageId, Date.now());
+    .run(groupId, messageId, userId, characterId, imageId, Date.now(), workerPass ? 1 : 0);
 }
 
 // Durable receipt retained after claim or expiration.
@@ -213,8 +221,15 @@ export function getLastGachaClaimAt(
   return result.last_claim_at;
 }
 
+// Only claims of normal draws start the normal claim cooldown.
+export function getLastNormalGachaClaimAt(groupId:string,userId:string):number|null {
+  const row=db_instance.prepare("SELECT MAX(claimed_at) AS last_claim_at FROM GachaDraws WHERE group_id=? AND user_id=? AND status='claimed' AND worker_pass=0").get(groupId,userId) as {last_claim_at:number|null};
+  return row.last_claim_at;
+}
+
 export type GachaClaimResult =
-  | { status: "claimed"; owner: GachaOwnership }
+  | { status: "claimed"; owner: GachaOwnership; workerPass: boolean }
+  | { status: "cooldown"; remaining: number }
   | { status: "already_owned"; owner: GachaOwnership }
   | { status: "not_drawer" }
   | { status: "expired" }
@@ -225,11 +240,12 @@ export function claimGachaDraw(
   groupId: string,
   messageId: string,
   claimantId: string,
+  normalCooldownMs = 5 * 60_000,
 ): GachaClaimResult {
   const claim = db_instance.transaction((): GachaClaimResult => {
     const draw = db_instance
       .prepare(
-        "SELECT group_id, message_id, user_id, character_id, image_id, status, created_at FROM GachaDraws WHERE group_id = ? AND message_id = ?",
+        "SELECT group_id, message_id, user_id, character_id, image_id, status, created_at, worker_pass FROM GachaDraws WHERE group_id = ? AND message_id = ?",
       )
       .get(groupId, messageId) as GachaDraw | undefined;
 
@@ -265,6 +281,11 @@ export function claimGachaDraw(
     }
 
     const claimedAt = Date.now();
+    if (draw.worker_pass !== 1) {
+      const last=getLastNormalGachaClaimAt(groupId,claimantId);
+      const remaining=last===null?0:normalCooldownMs-(claimedAt-last);
+      if(remaining>0)return {status:"cooldown",remaining};
+    }
     db_instance
       .prepare(
         "INSERT INTO GachaImageOwnership (group_id, character_id, image_id, user_id, claimed_at, source_message_id) VALUES (?, ?, ?, ?, ?, ?)",
@@ -285,6 +306,7 @@ export function claimGachaDraw(
 
     return {
       status: "claimed",
+      workerPass: draw.worker_pass === 1,
       owner: {
         group_id: groupId,
         character_id: draw.character_id,
@@ -296,7 +318,7 @@ export function claimGachaDraw(
     };
   });
 
-  return claim();
+  return claim.immediate();
 }
 
 export function findPendingGachaDraw(

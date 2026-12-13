@@ -1,7 +1,7 @@
 import type { CommandContext } from "../../types/index.d.ts";
 import {
 	getGachaHarem,
-	getLastGachaClaimAt,
+	getLastNormalGachaClaimAt,
 } from "../../database/gachaDB.ts";
 import { GACHA_COOLDOWNS } from "../../core/gachaRuntime.ts";
 import { cooldownText } from "../../core/economyConfig.ts";
@@ -27,7 +27,7 @@ export default {
 
 		const state=readWorkers(economyUser(ctx).workerEconomy);
     const lastDrawAt=state.freeDraws?.[ctx.from]??0;
-		const lastClaimAt = getLastGachaClaimAt(ctx.from, ctx.sender);
+		const lastClaimAt = getLastNormalGachaClaimAt(ctx.from, ctx.sender);
 
 		const remaining = lastDrawAt
 			? GACHA_COOLDOWNS.rw - (Date.now() - lastDrawAt)
@@ -48,6 +48,7 @@ export default {
 			`┃ ➪ *${prefix}rw:* ${RW_COOLDOWN}`,
       `┃ 🎟️ Pases Gacha: ${state.tickets} · uso automático con ${prefix}rw`,
 			`┃ ➪ *${prefix}claim:* ${CLAIM_COOLDOWN}`,
+      `┃ 🎟️ Las cartas de pases tienen claim independiente.`,
 			"",
 			`┣━━〔 👑 ${fytBold(t("gacha_info_collection_section"))} 〕━━⬣`,
 			`┃ ${t("gacha_info_claimed", { count: collection.length.toLocaleString() })}`,

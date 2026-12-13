@@ -53,7 +53,7 @@ function commitDraw(ctx:CommandContext,token:string,messageId:string,characterId
   })) return false;
   return editReservation(ctx,token,state=>{
     if(!state.pending||state.pending.messageId!==messageId||Date.now()>=state.pending.until) return false;
-    saveGachaDraw(ctx.from,messageId,ctx.sender,characterId,imageId);
+    saveGachaDraw(ctx.from,messageId,ctx.sender,characterId,imageId,true);
     delete state.pending;
     return true;
   });
