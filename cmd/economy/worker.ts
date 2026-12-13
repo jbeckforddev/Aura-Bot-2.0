@@ -259,7 +259,7 @@ export default {
         finally {
           if(!sent) editReservation(ctx,token,s=>{recoverPass(s,Date.now(),p=>receipt(ctx,p),token);return true;});
         }
-        if(sent) return respond(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim.","Pases restantes al canjear: "+state.tickets]));
+        if(sent) return respond(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim (vigencia: 5m).","Claim de pase: 1m de espera independiente.","Pases restantes al canjear: "+state.tickets]));
         return;
       }
       const activity:string[]=[];

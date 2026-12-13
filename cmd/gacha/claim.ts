@@ -44,7 +44,9 @@ export default {
     }
 
 		const result = claimGachaDraw(ctx.from, messageId, ctx.sender, GACHA_COOLDOWNS.claim);
-    if(result.status==="cooldown")return reject(t("cmd_espera_value0_para_volver_a_ju_6c3501cc",{value0:cooldownText(result.remaining)}));
+    if(result.status==="cooldown")return reject(result.workerPass
+      ?"╭〔 🎟️ 𝐏𝐀𝐒𝐄 𝐆𝐀𝐂𝐇𝐀 〕⬣\n┃ ⏳ Espera "+cooldownText(result.remaining)+" para reclamar.\n┃ Tu carta sigue disponible; responde nuevamente al terminar la espera.\n╰━━━━━━━━━━━━⬣"
+      :t("cmd_espera_value0_para_volver_a_ju_6c3501cc",{value0:cooldownText(result.remaining)}));
 		if (result.status === "not_found") {
 			return reject(t("gacha_claim_not_found"));
 		}

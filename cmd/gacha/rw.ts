@@ -81,7 +81,7 @@ export default {
 				: []),
 			`┃ ✦ ${t("gacha_value_label")}: ${currentValue}`,
 			`┃ ✦ ${t("gacha_status_label")}: ${t("gacha_status_free")}`,
-      ...(passesRemaining===undefined?[]:[`┃ 🎟️ Pase Gacha utilizado · Restantes: ${passesRemaining}`,`┃ Responde con ${ctx.usedPrefix||ctx.prefix||"."}claim · sin espera del claim normal`]),
+      ...(passesRemaining===undefined?[]:[`┃ 🎟️ Pase Gacha utilizado · Restantes: ${passesRemaining}`,`┃ Responde con ${ctx.usedPrefix||ctx.prefix||"."}claim · vigencia: 5m`,`┃ Claim de pase: 1m de espera independiente`]),
       ...(image.artist ? ["┃ Arte: "+image.artist, "┃ "+(image.artSource||"")] : []),
 			`╰━━━━━━━━━━━━⬣`,
 		].join("\n");

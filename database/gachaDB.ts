@@ -9,6 +9,8 @@ if (!existsSync(DATA_BASE_DIR)) {
 
 const db_instance = new DataBase(`${DATA_BASE_DIR}/GachaAura.db`);
 export const GACHA_CLAIM_TTL_MS = 60_000;
+export const GACHA_PASS_CLAIM_TTL_MS = 5 * 60_000;
+export const GACHA_PASS_CLAIM_COOLDOWN_MS = 60_000;
 db_instance.pragma("busy_timeout = 15000");
 db_instance.pragma("journal_mode = WAL");
 db_instance.pragma("synchronous = NORMAL");
@@ -41,6 +43,7 @@ CREATE TABLE IF NOT EXISTS GachaDraws (
   created_at INTEGER NOT NULL,
   claimed_at INTEGER,
   worker_pass INTEGER NOT NULL DEFAULT 0 CHECK(worker_pass IN (0,1)),
+  claim_deadline INTEGER,
   UNIQUE(group_id, message_id)
 );
 
@@ -69,6 +72,10 @@ CREATE TABLE IF NOT EXISTS GachaOwnership (
     db_instance.exec("ALTER TABLE GachaDraws ADD COLUMN worker_pass INTEGER NOT NULL DEFAULT 0 CHECK(worker_pass IN (0,1))");
   }
 
+  if (!drawColumns.some(column => column.name === "claim_deadline")) {
+    db_instance.exec("ALTER TABLE GachaDraws ADD COLUMN claim_deadline INTEGER");
+  }
+
   db_instance.exec(`
 CREATE TABLE IF NOT EXISTS GachaImageOwnership (
   group_id TEXT NOT NULL,
@@ -85,6 +92,7 @@ CREATE TABLE IF NOT EXISTS GachaImageOwnership (
   db_instance.exec(`
 CREATE INDEX IF NOT EXISTS idx_gachadraws_user ON GachaDraws(user_id);
 CREATE INDEX IF NOT EXISTS idx_gachadraws_normal_claim ON GachaDraws(group_id,user_id,claimed_at) WHERE worker_pass=0 AND status='claimed';
+CREATE INDEX IF NOT EXISTS idx_gachadraws_pass_claim ON GachaDraws(user_id,claimed_at) WHERE worker_pass=1 AND status='claimed';
 CREATE INDEX IF NOT EXISTS idx_gachaowner_user ON GachaOwnership(user_id);
 CREATE INDEX IF NOT EXISTS idx_gachaimgowner_user ON GachaImageOwnership(user_id);
 `);
@@ -133,6 +141,7 @@ interface GachaDraw {
   status: string;
   created_at: number;
   worker_pass: number;
+  claim_deadline: number | null;
 }
 
 export function getGachaOwnership(
@@ -227,9 +236,14 @@ export function getLastNormalGachaClaimAt(groupId:string,userId:string):number|n
   return row.last_claim_at;
 }
 
+export function getLastPassGachaClaimAt(userId:string):number|null {
+  const row=db_instance.prepare("SELECT MAX(claimed_at) AS last_claim_at FROM GachaDraws WHERE user_id=? AND status='claimed' AND worker_pass=1").get(userId) as {last_claim_at:number|null};
+  return row.last_claim_at;
+}
+
 export type GachaClaimResult =
   | { status: "claimed"; owner: GachaOwnership; workerPass: boolean }
-  | { status: "cooldown"; remaining: number }
+  | { status: "cooldown"; remaining: number; workerPass: boolean }
   | { status: "already_owned"; owner: GachaOwnership }
   | { status: "not_drawer" }
   | { status: "expired" }
@@ -245,7 +259,7 @@ export function claimGachaDraw(
   const claim = db_instance.transaction((): GachaClaimResult => {
     const draw = db_instance
       .prepare(
-        "SELECT group_id, message_id, user_id, character_id, image_id, status, created_at, worker_pass FROM GachaDraws WHERE group_id = ? AND message_id = ?",
+        "SELECT group_id, message_id, user_id, character_id, image_id, status, created_at, worker_pass, claim_deadline FROM GachaDraws WHERE group_id = ? AND message_id = ?",
       )
       .get(groupId, messageId) as GachaDraw | undefined;
 
@@ -262,7 +276,10 @@ export function claimGachaDraw(
       return { status: "already_resolved", owner: existingOwner };
     }
 
-    if (Date.now() - draw.created_at >= GACHA_CLAIM_TTL_MS) {
+    const now=Date.now();
+    const workerPass=draw.worker_pass===1;
+    const deadline=workerPass?Math.max(draw.created_at+GACHA_PASS_CLAIM_TTL_MS,draw.claim_deadline??0):draw.created_at+GACHA_CLAIM_TTL_MS;
+    if (now >= deadline) {
       db_instance
         .prepare(
           "UPDATE GachaDraws SET status = 'expired' WHERE group_id = ? AND message_id = ?",
@@ -280,11 +297,17 @@ export function claimGachaDraw(
       return { status: "already_owned", owner: existingOwner };
     }
 
-    const claimedAt = Date.now();
-    if (draw.worker_pass !== 1) {
-      const last=getLastNormalGachaClaimAt(groupId,claimantId);
-      const remaining=last===null?0:normalCooldownMs-(claimedAt-last);
-      if(remaining>0)return {status:"cooldown",remaining};
+    const claimedAt = now;
+    const last=workerPass?getLastPassGachaClaimAt(claimantId):getLastNormalGachaClaimAt(groupId,claimantId);
+    const remaining=last===null?0:(workerPass?GACHA_PASS_CLAIM_COOLDOWN_MS:normalCooldownMs)-(claimedAt-last);
+    if(remaining>0){
+      // An attempt on a still-valid pass card guarantees at least one minute
+      // to claim after the cooldown ends. No additional pass is charged.
+      if(workerPass){
+        const extended=Math.max(deadline,claimedAt+remaining+GACHA_CLAIM_TTL_MS);
+        db_instance.prepare("UPDATE GachaDraws SET claim_deadline=? WHERE group_id=? AND message_id=?").run(extended,groupId,messageId);
+      }
+      return {status:"cooldown",remaining,workerPass};
     }
     db_instance
       .prepare(
@@ -328,8 +351,8 @@ export function findPendingGachaDraw(
   imageId?: number,
 ): string | null {
   const rows = db_instance.prepare(
-    "SELECT message_id, image_id FROM GachaDraws WHERE group_id = ? AND user_id = ? AND character_id = ? AND status = 'pending' AND created_at >= ? ORDER BY created_at DESC LIMIT 30",
-  ).all(groupId, userId, characterId, Date.now() - GACHA_CLAIM_TTL_MS) as Array<{
+    "SELECT message_id, image_id FROM GachaDraws WHERE group_id = ? AND user_id = ? AND character_id = ? AND status = 'pending' AND (CASE WHEN worker_pass=1 THEN MAX(created_at+?,COALESCE(claim_deadline,0)) ELSE created_at+? END)>? ORDER BY created_at DESC LIMIT 30",
+  ).all(groupId, userId, characterId, GACHA_PASS_CLAIM_TTL_MS, GACHA_CLAIM_TTL_MS, Date.now()) as Array<{
     message_id: string;
     image_id: number;
   }>;
