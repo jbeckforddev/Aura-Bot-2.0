@@ -1,16 +1,16 @@
 // Pure worker progression; timestamps are persisted, not scheduled per socket.
 export const WORKERS = {
-  minero: { label: "⛏️ Minero", cost: 30000, minutes: 180, coins: 6000, xp: 15, tickets: 0, upgrades: ["Transporte", "Excavadora", "Blindaje"] },
-  hacker: { label: "💻 Hacker", cost: 35000, minutes: 120, coins: 2500, xp: 90, tickets: 0, upgrades: ["Procesador", "Servidor", "Cifrado"] },
-  recolector: { label: "🎒 Recolector", cost: 20000, minutes: 240, coins: 4500, xp: 50, tickets: 0, upgrades: ["Mochila", "Herramientas", "Radar"] },
-  explorador: { label: "🎴 Explorador", cost: 45000, minutes: 480, coins: 1500, xp: 25, tickets: 1, upgrades: ["Mapa", "Brújula", "Equipo"] },
+  minero: { label: "⛏️ Minero", cost: 30000, minutes: 1440, coins: 6000, xp: 0, materials: 0, tickets: 0, upgrades: ["Transporte", "Excavadora", "Blindaje"] },
+  hacker: { label: "💻 Hacker", cost: 35000, minutes: 1200, coins: 0, xp: 90, materials: 0, tickets: 0, upgrades: ["Procesador", "Servidor", "Cifrado"] },
+  recolector: { label: "🎒 Recolector", cost: 20000, minutes: 960, coins: 0, xp: 0, materials: 10, tickets: 0, upgrades: ["Mochila", "Herramientas", "Radar"] },
+  explorador: { label: "🎴 Explorador", cost: 45000, minutes: 1800, coins: 0, xp: 0, materials: 0, tickets: 1, upgrades: ["Mapa", "Brújula", "Equipo"] },
 } as const;
 export const UPGRADES = ["velocidad","produccion","seguridad"] as const;
 export type WorkerKind = keyof typeof WORKERS;
 export type Upgrade = typeof UPGRADES[number];
-export type Worker = { velocidad: number; produccion: number; seguridad: number; next: number };
+export type Worker = { level: number; velocidad: number; produccion: number; seguridad: number; next: number; cycleVersion?: number };
 export type WorkerPending = { token:string; group:string; until:number; messageId?:string; userId?:string };
-export type WorkerState = { roster: Partial<Record<WorkerKind,Worker>>; tickets: number; lastRedeem: number; pending?:WorkerPending };
+export type WorkerState = { roster: Partial<Record<WorkerKind,Worker>>; tickets: number; materials: number; lastRedeem: number; pending?:WorkerPending };
 export const RESERVATION_MS = 5*60000;
 export function reservePass(state:WorkerState,token:string,group:string,now:number,userId?:string):boolean {
   if(state.pending||state.tickets<1||now-state.lastRedeem<REDEEM_DELAY) return false;
@@ -24,6 +24,11 @@ export function recoverPass(state:WorkerState,now:number,hasDraw:(p:WorkerPendin
   delete state.pending;
   return refund;
 }
+export const MAX_LEVEL = 10;
+export const CYCLE_VERSION = 3;
+export const SPEED_REDUCTIONS = [0,14,28,42,51,60] as const;
+const V2_MINUTES:Record<WorkerKind,number> = {minero:720,hacker:840,recolector:360,explorador:1200};
+const LEGACY_MINUTES:Record<WorkerKind,number> = {minero:180,hacker:120,recolector:240,explorador:480};
 export const MAX_TICKETS = 5;
 export const MAX_CYCLES = 8;
 export const REDEEM_DELAY = 60000;
@@ -35,13 +40,24 @@ export function workerDrawAllowed(restricted: unknown, categories: unknown, name
 export function isKind(s:string): s is WorkerKind { return Object.hasOwn(WORKERS,s); }
 export function isUpgrade(s:string): s is Upgrade { return (UPGRADES as readonly string[]).includes(s); }
 export function interval(kind:WorkerKind,w:Worker):number {
-  return Math.round(WORKERS[kind].minutes * 60000 * (100 - w.velocidad*8)/100);
+  return Math.round(WORKERS[kind].minutes * 60000 * (100 - (SPEED_REDUCTIONS[w.velocidad] ?? 0))/100);
 }
 export function upgradeCost(kind:WorkerKind,w:Worker,upgrade:Upgrade):number {
   return Math.ceil(WORKERS[kind].cost / 2) * (w[upgrade]+1);
 }
+export function levelCost(kind:WorkerKind,w:Worker):number {
+  return WORKERS[kind].cost*w.level;
+}
+export function levelUpWorker(w:Worker):void {
+  if(w.level>=MAX_LEVEL) throw new Error("El trabajador ya está al nivel máximo.");
+  w.level++;
+}
+export function workerReward(kind:WorkerKind,w:Worker) {
+  const factor=(100+(w.level-1)*20)*(100+w.produccion*25)*(80+w.seguridad*4);
+  return {coins:Math.floor(WORKERS[kind].coins*factor/1000000),xp:Math.floor(WORKERS[kind].xp*factor/1000000),materials:Math.floor(WORKERS[kind].materials*factor/1000000),tickets:kind==="explorador"?Math.min(MAX_TICKETS,Math.max(1,Math.floor(factor/1000000))):0};
+}
 export function newWorker(kind:WorkerKind,now:number):Worker {
-  const w={velocidad:0,produccion:0,seguridad:0,next:0}; w.next=now+interval(kind,w); return w;
+  const w={level:1,velocidad:0,produccion:0,seguridad:0,next:0,cycleVersion:CYCLE_VERSION}; w.next=now+interval(kind,w); return w;
 }
 export function readWorkers(raw:unknown):WorkerState {
   const data=raw && typeof raw==="object"?raw as Record<string,unknown>:{};
@@ -50,30 +66,47 @@ export function readWorkers(raw:unknown):WorkerState {
   for(const [key,value] of Object.entries(input)){
     if(!isKind(key)||!value||typeof value!=="object") continue;
     const w=value as Worker;
-    if(UPGRADES.every(u=>Number.isInteger(w[u])&&w[u]>=0&&w[u]<=5)&&Number.isSafeInteger(w.next)&&w.next>0) roster[key]={...w};
+    if(UPGRADES.every(u=>Number.isInteger(w[u])&&w[u]>=0&&w[u]<=5)&&Number.isSafeInteger(w.next)&&w.next>0) {
+      // Preserve the level shown by previous releases, without changing purchased upgrades or payment time.
+      const legacyLevel=1+Math.floor((w.velocidad+w.produccion+w.seguridad)/3);
+      const level=Number.isInteger(w.level)&&w.level>=1&&w.level<=MAX_LEVEL?w.level:legacyLevel;
+      roster[key]={...w,level};
+    }
   }
   const tickets=Number(data.tickets);
+  const materials=typeof data.materials==="number"&&Number.isSafeInteger(data.materials)&&data.materials>=0?data.materials:0;
   const lastRedeem=Number(data.lastRedeem);
   const p=data.pending as WorkerPending|undefined;
   const pending=p && typeof p.token==="string" && typeof p.group==="string" && Number.isSafeInteger(p.until) && p.until>0 && (p.messageId===undefined||typeof p.messageId==="string") && (p.userId===undefined||typeof p.userId==="string") ? {...p}:undefined;
-  return {roster,tickets:Number.isSafeInteger(tickets)?Math.min(MAX_TICKETS,Math.max(0,tickets)):0,lastRedeem:Number.isSafeInteger(lastRedeem)&&lastRedeem>=0?lastRedeem:0,...(pending?{pending}:{})};
+  return {roster,materials,tickets:Number.isSafeInteger(tickets)?Math.min(MAX_TICKETS,Math.max(0,tickets)):0,lastRedeem:Number.isSafeInteger(lastRedeem)&&lastRedeem>=0?lastRedeem:0,...(pending?{pending}:{})};
 }
 export function settleWorkers(state:WorkerState,now:number) {
-  let coins=0,xp=0,tickets=0;
+  let coins=0,xp=0,tickets=0,materials=0;
   for(const kind of Object.keys(WORKERS) as WorkerKind[]){
-    const w=state.roster[kind]; if(!w||w.next>now) continue;
-    const period=interval(kind,w);
-    const elapsed=1+Math.floor((now-w.next)/period);
+    const w=state.roster[kind]; if(!w) continue;
+    const migrating=w.cycleVersion!==CYCLE_VERSION;
+    // Settle already earned old cycles before moving the unfinished cycle to the new schedule.
+    const period=!migrating?interval(kind,w):w.cycleVersion===2
+      ?Math.round(V2_MINUTES[kind]*60000*(100-w.velocidad*6)/100)
+      :Math.round(LEGACY_MINUTES[kind]*60000*(100-w.velocidad*8)/100);
+    const elapsed=w.next<=now?1+Math.floor((now-w.next)/period):0;
     const cycles=Math.min(elapsed,MAX_CYCLES);
-    const factor=(100+w.produccion*25)*(80+w.seguridad*4)/10000;
-    coins+=Math.floor(WORKERS[kind].coins*factor)*cycles;
-    xp+=Math.floor(WORKERS[kind].xp*factor)*cycles;
-    const generated=WORKERS[kind].tickets*cycles;
+    const reward=workerReward(kind,w);
+    coins+=reward.coins*cycles;
+    xp+=reward.xp*cycles;
+    const collected=Math.min(reward.materials*cycles,Number.MAX_SAFE_INTEGER-state.materials);
+    state.materials+=collected; materials+=collected;
+    const generated=reward.tickets*cycles;
     const added=Math.min(generated,Math.max(0,MAX_TICKETS-state.tickets-(state.pending?1:0)));
     state.tickets+=added; tickets+=added;
     w.next+=elapsed*period;
+    if(migrating){
+      const remaining=Math.min(period,Math.max(0,w.next-now));
+      w.next=now+Math.max(1,Math.ceil(remaining*interval(kind,w)/period));
+      w.cycleVersion=CYCLE_VERSION;
+    }
   }
-  return {coins,xp,tickets};
+  return {coins,xp,tickets,materials};
 }
 export function improveWorker(kind:WorkerKind,w:Worker,upgrade:Upgrade,now:number) {
   if(w[upgrade]>=5) throw new Error("La mejora ya está al máximo.");

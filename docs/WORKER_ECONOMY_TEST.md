@@ -6,3 +6,6 @@
 - Validar en WhatsApp con dos sockets, reinicio y usuarios LID; no desplegar solo por pasar auditoría estática.
 
 - Compras, mejoras y canjes ahora registran el ID de mensaje en una tabla de recibos de Aura.db, en la misma transacción que saldo y estado. Mensajes repetidos por otros sockets no repiten la mutación. Se guarda la identidad original de la reserva para conciliar recibos aunque se resuelva un LID más tarde.
+
+## Recompensas exclusivas (test)
+Minero: AuraCoins; hacker: EXP; recolector: materiales; explorador: pases Gacha. Los materiales se guardan como contador personal en workerEconomy.materials, inicializado a 0 en registros anteriores. Base nominal 10 materiales/ciclo (8 sin mejoras). No hay todavía recetas, tipos de objetos ni venta de materiales. El explorador entrega al menos un pase por ciclo y hasta cinco con mejoras, respetando el límite de inventario y reservas. Se conservan saldos ya acreditados; los ciclos pendientes se cobran con las nuevas recompensas exclusivas. Se mantienen los ciclos, costes, niveles y velocidad de master.

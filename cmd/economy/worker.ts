@@ -3,9 +3,18 @@ import { hasGachaDraw, saveGachaDraw } from "../../database/gachaDB.ts";
 import type { CommandContext } from "../../types/index.d.ts";
 import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/economyRuntime.ts";
 import { withEconomyTransaction, recordWorkerOperation } from "../../database/AuraDB.ts";
-import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
+import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
 
+const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:CommandContext)=>{
+  const r=workerReward(kind,w);
+  switch(kind){
+    case "minero":return "💰 "+formatMoney(r.coins,ctx);
+    case "hacker":return "✦ "+r.xp+" EXP";
+    case "recolector":return "🎒 "+r.materials+" materiales";
+    case "explorador":return "🎟️ "+r.tickets+" pase(s) Gacha";
+  }
+};
 const frame=(title:string,lines:string[])=>["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣","┃ "+title,"╰━━━━━━━━━━━━⬣",...lines.map(x=>"┃ "+x),"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"].join("\n");
 function remaining(ms:number){const m=Math.max(0,Math.ceil(ms/60000));return Math.floor(m/60)+"h "+m%60+"m";}
 function receipt(ctx:CommandContext,p:WorkerPending):boolean {
@@ -49,7 +58,19 @@ function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string){
     let token:string|undefined;
     if(action==="comprar"){
       if(!isKind(kind)) note="Trabajador desconocido.";
-      else if(state.roster[kind]) note="Ya tienes ese trabajador.";
+      else if(state.roster[kind]){
+        const w=state.roster[kind]!;
+        if(w.level>=MAX_LEVEL) note="El trabajador ya está al nivel máximo ("+MAX_LEVEL+").";
+        else {
+          const cost=levelCost(kind,w);
+          if(balance<cost) note="Necesitas "+formatMoney(cost,ctx)+" para subir de nivel.";
+          else {
+            balance-=cost;
+            levelUpWorker(w);
+            note="Nivel aumentado: "+WORKERS[kind].label+" · Nv. "+w.level+"/"+MAX_LEVEL+" · -"+formatMoney(cost,ctx);
+          }
+        }
+      }
       else if(balance<WORKERS[kind].cost) note="Necesitas "+formatMoney(WORKERS[kind].cost,ctx)+".";
       else {balance-=WORKERS[kind].cost;state.roster[kind]=newWorker(kind,now);note="Contratado: "+WORKERS[kind].label+" · -"+formatMoney(WORKERS[kind].cost,ctx);}
     }else if(action==="mejorar"){
@@ -79,7 +100,7 @@ function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string){
 export default {
   name:["worker","workers","trabajadores"],
   category:"economy",
-  description:"Contrata, mejora y cobra trabajadores de monedas, experiencia y gacha.",
+  description:"Contrata, mejora y cobra trabajadores de monedas, experiencia, materiales y gacha.",
   groupOnly:true,
   async run(ctx:CommandContext){
     if(!ctx.isGroup) return ctx.reply("Disponible en grupos.");
@@ -88,8 +109,11 @@ export default {
     if(!["info","comprar","mejorar","cobrar","canjear"].includes(action)){
       return ctx.reply(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
         prefix+"worker info",prefix+"worker comprar <tipo>",prefix+"worker mejorar <tipo> <mejora>",prefix+"worker cobrar",prefix+"worker canjear",
-        ...Object.entries(WORKERS).map(([k,w])=>w.label+" ("+k+"): "+formatMoney(w.cost,ctx)),
-        "Mejoras: velocidad · produccion · seguridad (0–5)",
+        ...Object.keys(WORKERS).filter(isKind).map(k=>WORKERS[k].label+" ("+k+"): "+formatMoney(WORKERS[k].cost,ctx)+" · "+rewardText(k,newWorker(k,Date.now()),ctx)+" por ciclo"),
+        "Comprar otra vez: sube el nivel general (1–10).",
+        "Mejoras independientes: velocidad · produccion · seguridad (0–5)",
+        "Velocidad: "+SPEED_REDUCTIONS.slice(1).map((v,i)=>(i+1)+"/5: -"+v+"%").join(" · "),
+        ...Object.values(WORKERS).map(w=>w.label+" · Ciclo base: "+remaining(w.minutes*60000)),
         "Explorador: pases para sorteos gacha; reclama con claim."
       ]));
     }
@@ -113,19 +137,41 @@ export default {
         if(sent) return ctx.reply(frame("𝐄𝐗𝐏𝐋𝐎𝐑𝐀𝐂𝐈Ó𝐍",["Pase utilizado. Responde a la carta con "+prefix+"claim.","Pases restantes al canjear: "+state.tickets]));
         return;
       }
-      const lines:string[]=[];
-      if(note) lines.push(note);
-      if(payout.coins||payout.xp||payout.tickets) lines.push("Cobrado: +"+formatMoney(payout.coins,ctx)+" · +"+payout.xp+" EXP · +"+payout.tickets+" pases");
-      lines.push("Bolsillo: "+formatMoney(balance,ctx),"Pases gacha: "+state.tickets+"/"+MAX_TICKETS);
+      // Visual sections only: keep the economic transaction and payout rules unchanged.
+      const section=(title:string,lines:string[])=>["╭〔 "+title+" 〕⬣",...lines.map(line=>"┃ "+line),"╰━━━━━━━━━━━━⬣"].join("\n");
+      const blocks:string[]=["╭〔 🛠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ 𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒\n╰━━━━━━━━━━━━⬣"];
+      const activity:string[]=[];
+      if(note) activity.push(note);
+      if(payout.coins) activity.push("Minero: +"+formatMoney(payout.coins,ctx));
+      if(payout.xp) activity.push("Hacker: +"+payout.xp+" EXP");
+      if(payout.materials) activity.push("Recolector: +"+payout.materials+" materiales");
+      if(payout.tickets) activity.push("Explorador: +"+payout.tickets+" pase(s) Gacha");
+      if(activity.length) blocks.push(section("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍",activity));
+      blocks.push(section("💰 𝐑𝐄𝐒𝐔𝐌𝐄𝐍",["Bolsillo: "+formatMoney(balance,ctx),"Materiales: "+state.materials,"Pases gacha: "+state.tickets+"/"+MAX_TICKETS]));
+      const available:string[]=[];
       for(const [k,def] of Object.entries(WORKERS)){
         if(!isKind(k)) continue;
         const w=state.roster[k];
-        if(!w){lines.push(def.label+": sin contratar");continue;}
-        lines.push("",def.label+" · Nv. "+(1+Math.floor((w.velocidad+w.produccion+w.seguridad)/3)),
-          "⚡ Velocidad: "+w.velocidad+"/5 · 💰 Producción: "+w.produccion+"/5",
-          "🛡️ Seguridad: "+w.seguridad+"/5","⏳ Próximo pago: "+remaining(w.next-now));
+        if(!w){available.push(def.label+": sin contratar");continue;}
+        blocks.push([
+          "╭〔 "+def.label.toUpperCase()+" 〕⬣",
+          "┃ Nivel: *"+w.level+"/"+MAX_LEVEL+"*",
+          "┃",
+          "┃ ⚡ Velocidad: "+w.velocidad+"/5 (-"+SPEED_REDUCTIONS[w.velocidad]+"%)",
+          "┃ 💰 Producción: "+w.produccion+"/5",
+          "┃ 🛡️ Seguridad: "+w.seguridad+"/5",
+          "┃",
+          "┃ Recompensa: "+rewardText(k,w,ctx),
+          "┃ ⏱ Ciclo: "+remaining(interval(k,w)),
+          "┃ ⏳ Próximo pago: *"+remaining(w.next-now)+"*",
+          "┃",
+          "┃ "+(w.level<MAX_LEVEL?"⬆ Próximo nivel: "+formatMoney(levelCost(k,w),ctx):"⬆ Nivel máximo"),
+          "╰━━━━━━━━━━━━⬣"
+        ].join("\n"));
       }
-      return ctx.reply(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",lines));
+      if(available.length) blocks.push(section("𝐒𝐈𝐍 𝐂𝐎𝐍𝐓𝐑𝐀𝐓𝐀𝐑",available));
+      blocks.push("╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣");
+      return ctx.reply(blocks.join("\n\n"));
     }catch(error){
       console.error("[worker] No fue posible completar la operación:",error);
       return ctx.reply(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐅𝐀𝐋𝐋𝐈𝐃𝐀",["No fue posible completar la operación."]));
