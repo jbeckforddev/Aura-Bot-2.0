@@ -1,6 +1,7 @@
 import { prepareWAMessageMedia,generateWAMessageFromContent,proto,type WAMessage } from "baileys";
 import { createReadStream } from "node:fs";
 import { resolve } from "node:path";
+import sharp from "sharp";
 import type { CommandContext } from "../types/index.d.ts";
 
 export type WorkerCard={title:string;body:string;buttonId:string;buttonLabel:string;kind:"minero"|"hacker"|"recolector"|"explorador"};
@@ -9,6 +10,19 @@ const bannerPaths={
   minero:"./assets/img/workers/minero.jpg",hacker:"./assets/img/workers/hacker.jpg",recolector:"./assets/img/workers/recolector.jpg",explorador:"./assets/img/workers/explorador.jpg",menu:"./assets/img/BotBanner.jpg"
 } as const;
 type PreviewCard={kind:keyof typeof bannerPaths;title:string};
+// Reuse the four approved illustrations without generating or downloading remote images.
+let overviewBanner:Promise<Buffer>|undefined;
+async function generalBanner(){
+  if(!overviewBanner){
+    overviewBanner=(async()=>{
+      const kinds=["minero","hacker","recolector","explorador"] as const;
+      const images=[];
+      for(const kind of kinds)images.push(await sharp(resolve(bannerPaths[kind])).resize(480,160,{fit:"contain",background:"#161021"}).jpeg({quality:85}).toBuffer());
+      return sharp({create:{width:960,height:320,channels:3,background:"#161021"}}).composite(images.map((input,i)=>({input,left:(i%2)*480,top:Math.floor(i/2)*160}))).jpeg({quality:82,mozjpeg:true}).toBuffer();
+    })();
+  }
+  try{return await overviewBanner;}catch(error){overviewBanner=undefined;throw error;}
+}
 type Cached={expires:number;media:proto.Message.IImageMessage};
 const cache=new Map<string,Cached>();
 const inflight=new Map<string,Promise<proto.Message.IImageMessage|undefined>>();
@@ -21,7 +35,7 @@ async function workerMedia(ctx:CommandContext,kind:PreviewCard["kind"]){
   const running=inflight.get(key);if(running)return running;
   const job=(async()=>{
     const prepared=await prepareWAMessageMedia(
-      {image:createReadStream(resolve(bannerPaths[kind]))},
+      {image:kind==="menu"?await generalBanner():createReadStream(resolve(bannerPaths[kind]))},
       {upload:ctx.sock.waUploadToServer,mediaTypeOverride:"thumbnail-link"}
     );
     const media=prepared.imageMessage??undefined;
@@ -53,4 +67,32 @@ export async function sendWorkerPreview(ctx:CommandContext,card:PreviewCard,text
     await ctx.sock.relayMessage(ctx.from,message.message,{messageId:message.key.id});
     return true;
   }catch(error){cache.delete(card.kind+":thumbnail-link");console.warn("[worker-preview] Vista de texto:",error);return false;}
+}
+
+export function buildWorkerCarousel(body:string,entries:readonly WorkerCard[]):proto.IMessage{
+  const I=proto.Message.InteractiveMessage;
+  const cards=entries.map(item=>I.create({
+    header:I.Header.create({hasMediaAttachment:false}),
+    body:I.Body.create({text:item.body}),
+    footer:I.Footer.create({text:"╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣"}),
+    nativeFlowMessage:I.NativeFlowMessage.create({buttons:[{name:"quick_reply",buttonParamsJson:JSON.stringify({display_text:"Ver",id:item.buttonId})}],messageParamsJson:"{}",messageVersion:2})
+  }));
+  const interactive=I.create({
+    body:I.Body.create({text:body}),header:I.Header.create({hasMediaAttachment:false}),
+    footer:I.Footer.create({text:"𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 · Desliza"}),
+    carouselMessage:I.CarouselMessage.create({cards,messageVersion:1,carouselCardType:1})
+  });
+  return {viewOnceMessage:{message:{messageContextInfo:{deviceListMetadata:{},deviceListMetadataVersion:2},interactiveMessage:interactive}}};
+}
+export async function sendWorkerCarousel(ctx:CommandContext,body:string,entries:readonly WorkerCard[]):Promise<boolean>{
+  if(entries.length<2||entries.length>4||!ctx.sock.user?.id||typeof ctx.sock.relayMessage!=="function")return false;
+  try{
+    const I=proto.Message.InteractiveMessage;
+    if(!I?.CarouselMessage||!I?.NativeFlowMessage)return false;
+    const content=buildWorkerCarousel(body,entries);
+    const message=generateWAMessageFromContent(ctx.from,content,{userJid:ctx.sock.user.id,quoted:ctx.msg as WAMessage});
+    if(!message.message||!message.key.id)return false;
+    await ctx.sock.relayMessage(ctx.from,message.message,{messageId:message.key.id,additionalNodes:[{tag:"biz",attrs:{},content:[{tag:"interactive",attrs:{type:"native_flow",v:"1"},content:[{tag:"native_flow",attrs:{v:"9",name:"mixed"}}]}]}]});
+    return true;
+  }catch(error){console.warn("[worker-carousel] El resumen ya está disponible:",error);return false;}
 }

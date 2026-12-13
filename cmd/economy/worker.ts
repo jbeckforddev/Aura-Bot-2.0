@@ -5,7 +5,7 @@ import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/
 import { withEconomyTransaction, recordWorkerOperation } from "../../database/AuraDB.ts";
 import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
-import { sendWorkerPreview, type WorkerCard } from "../../core/workerCarousel.ts";
+import { sendWorkerPreview, sendWorkerCarousel, type WorkerCard } from "../../core/workerCarousel.ts";
 
 const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:CommandContext)=>{
   const r=workerReward(kind,w);
@@ -186,8 +186,19 @@ export default {
         ...cards.map(c=>{const w=state.roster[c.kind];return c.title+": "+(w?"Nv. "+w.level+(upgrading?" · ⚡"+w.velocidad+"/5 💰"+w.produccion+"/5 🛡️"+w.seguridad+"/5":" · "+rewardText(c.kind,w,ctx)):"Sin contratar");}),
         "", "Detalles: "+prefix+"worker "+(upgrading?"mejorar":"info")+" <tipo>"
       ]);
-      if(await sendWorkerPreview(ctx,{kind:"menu",title:upgrading?"MEJORAS":"TRABAJADORES"},summary))return;
-      return ctx.reply(summary);
+      // Link preview and interactive carousel are different message types.
+      // Always send the navigable summary first, even if the client cannot render text-only cards.
+      if(!await sendWorkerPreview(ctx,{kind:"menu",title:upgrading?"MEJORAS":"TRABAJADORES"},summary))await ctx.reply(summary);
+      const slides=cards.map(card=>{
+        const w=state.roster[card.kind];
+        const lines=w?upgrading
+          ?["⭐ Nivel: "+w.level+"/"+MAX_LEVEL,"⚡ "+w.velocidad+"/5 · 💰 "+w.produccion+"/5 · 🛡️ "+w.seguridad+"/5"]
+          :["⭐ Nivel: "+w.level+"/"+MAX_LEVEL,rewardText(card.kind,w,ctx),"⏳ Pago: "+remaining(w.next-now)]
+          :["_Sin contratar_","Precio: "+formatMoney(WORKERS[card.kind].cost,ctx)];
+        return {...card,body:frame(card.title.toUpperCase(),lines),buttonId:prefix+"worker "+(upgrading?"mejorar":"info")+" "+card.kind,buttonLabel:"Ver"};
+      });
+      await sendWorkerCarousel(ctx,upgrading?"Selecciona un trabajador para ver sus mejoras.":"Selecciona un trabajador para ver su ficha.",slides);
+      return;
     }catch(error){
       console.error("[worker] No fue posible completar la operación:",error);
       return ctx.reply(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐅𝐀𝐋𝐋𝐈𝐃𝐀",["No fue posible completar la operación."]));
