@@ -6,6 +6,7 @@ import { economyUser, saveEconomy, addEconomyXp, formatMoney } from "../../core/
 import { withEconomyTransaction, recordWorkerOperation, syncWorkerNotices } from "../../database/AuraDB.ts";
 import { WORKERS, UPGRADES, isKind, isUpgrade, newWorker, readWorkers, settleWorkers, enableWorkerJackpots, JACKPOT_EVENTS, improveWorker, upgradeCost, levelCost, levelUpWorker, workerReward, interval, speedReduction, SPEED_REDUCTIONS, MAX_LEVEL, MAX_TICKETS, REDEEM_DELAY, workerDrawAllowed, reservePass, recoverPass, type WorkerPending } from "../../core/workerEconomy.ts";
 import rollWaifu from "../gacha/rw.ts";
+import { deliverWorkerDiscovery, sendWorkerDiscovery } from "../../core/workerDiscovery.ts";
 import { sendWorkerPreview, sendWorkerCarousel, sendWorkerRepeat, type WorkerCard } from "../../core/workerCarousel.ts";
 
 const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:CommandContext)=>{
@@ -13,7 +14,7 @@ const rewardText=(kind:keyof typeof WORKERS,w:ReturnType<typeof newWorker>,ctx:C
   switch(kind){
     case "minero":return "💰 "+formatMoney(r.coins,ctx);
     case "hacker":return "✦ "+r.xp+" EXP";
-    case "recolector":return "🎒 "+r.materials+" materiales";
+    case "recolector":return "🎒 1 personaje Gacha";
     case "explorador":return "🎟️ "+r.tickets+(r.tickets===1?" pase Gacha":" pases Gacha");
   }
 };
@@ -23,7 +24,7 @@ function nextReward(kind:keyof typeof WORKERS,state:ReturnType<typeof readWorker
   const w=state.roster[kind];
   if(!w)return "Sin contratar";
   if(kind==="explorador"&&state.tickets+(state.pending?1:0)>=MAX_TICKETS)return "Pases llenos";
-  if(kind==="recolector"&&state.materials>=Number.MAX_SAFE_INTEGER)return "Materiales llenos";
+  if(kind==="recolector"&&(state.finds?.length??0)>=8)return "Hallazgos en espera de entrega";
   return remaining(w.next-now);
 }
 function syncNotices(ctx:CommandContext,state:ReturnType<typeof readWorkers>,now:number,enabled?:boolean){
@@ -122,7 +123,7 @@ function mutate(ctx:CommandContext,action:string,kind:string,upgrade:string,guar
 export default {
   name:["worker","workers","trabajadores"],
   category:"economy",
-  description:"Contrata, mejora y cobra trabajadores de monedas, experiencia, materiales y gacha.",
+  description:"Contrata, mejora y cobra trabajadores de monedas, experiencia, personajes y pases Gacha.",
   groupOnly:true,
   async run(ctx:CommandContext){
     const prefix=ctx.usedPrefix||ctx.prefix||".";
@@ -191,6 +192,17 @@ export default {
       const result=mutate(ctx,overview?"info":action,kind,upgrade,guard);
       if(result.duplicate) return respond(frame("𝐎𝐏𝐄𝐑𝐀𝐂𝐈Ó𝐍 𝐑𝐄𝐆𝐈𝐒𝐓𝐑𝐀𝐃𝐀",["El mensaje ya fue procesado o no tiene identificador válido."]));
       const {state,payout,balance,note,token,now}=result;
+      // Manual interaction also drains one durable discovery when the group permits Gacha.
+      // Automatic delivery still runs even with notices disabled.
+      if(!token&&state.finds?.length){
+        try{
+          const delivered=deliverWorkerDiscovery(ctx.sender,ctx.from,ctx.sender);
+          if(delivered){
+            state.finds=state.finds.filter(f=>f.id!==delivered.find.id);
+            try{await sendWorkerDiscovery(ctx,delivered,ctx.sender);}catch(error){console.warn("[worker-discovery] Aviso no enviado:",error);}
+          }
+        }catch(error){console.warn("[worker-discovery] Hallazgo pendiente:",error);}
+      }
       if(token){
         let sent=false;
         try {sent=(await rollWaifu.run({...ctx,reply:content=>typeof content==="string"?respond(frame("𝐆𝐀𝐂𝐇𝐀",[content])):ctx.reply(content)},(id,c,i)=>commitDraw(ctx,token,id,c,i)))===true;}
@@ -204,7 +216,8 @@ export default {
       if(note) activity.push(note);
       if(payout.coins) activity.push("💰 +"+formatMoney(payout.coins,ctx));
       if(payout.xp) activity.push("✦ +"+payout.xp+" EXP");
-      if(payout.materials) activity.push("🎒 +"+payout.materials+" materiales");
+      if(payout.materials) activity.push("🎒 +"+payout.materials+" materiales anteriores");
+      if(state.finds?.length)activity.push("🎴 "+state.finds.reduce((sum,f)=>sum+f.count,0)+" personaje(s) pendiente(s) de entrega");
       if(payout.tickets) activity.push("🎟️ +"+payout.tickets+" pases");
       for(const j of payout.jackpots??[]){
         const amount=j.kind==="minero"?formatMoney(j.bonus,ctx):j.kind==="hacker"?j.bonus+" EXP":j.kind==="recolector"?j.bonus+" materiales":j.bonus+" pases Gacha";
@@ -247,7 +260,7 @@ export default {
       const roles={
         minero:"Genera AuraCoins.",
         hacker:"Genera EXP.",
-        recolector:"Acumula materiales.",
+        recolector:"Encuentra personajes Gacha y los añade directamente a tu harén, sin claim.",
         explorador:"Consigue pases Gacha."
       } as const;
       const cards:WorkerCard[]=kinds.map(k=>{
@@ -263,7 +276,7 @@ export default {
           if(w.level<MAX_LEVEL){
             lines.push("⬆ Subir nivel: "+formatMoney(levelCost(k,w),ctx),prefix+"worker comprar "+k,"");
           }
-          const effects={velocidad:"Reduce el tiempo del ciclo.",produccion:"Aumenta la recompensa.",seguridad:"Reduce la merma de producción."} as const;
+          const effects=k==="recolector"?{velocidad:"Reduce el tiempo del ciclo.",produccion:"Aumenta la probabilidad de rarezas superiores.",seguridad:"Permite una búsqueda adicional y conserva la mejor rareza."}:{velocidad:"Reduce el tiempo del ciclo.",produccion:"Aumenta la recompensa.",seguridad:"Reduce la merma de producción."};
           for(const u of UPGRADES){
             const label=u==="velocidad"?"⚡ Velocidad":u==="produccion"?"💰 Producción":"🛡️ Seguridad";
             lines.push(label+": "+w[u]+"/5 · "+(w[u]<5?formatMoney(upgradeCost(k,w,u),ctx):"Máximo"),effects[u]);
@@ -283,7 +296,7 @@ export default {
       }
       const paymentLines=["*Próximas recompensas*",...cards.map(c=>c.title+": "+nextReward(c.kind,state,now))];
       const summary=frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
-        ...activity,"💰 "+formatMoney(balance,ctx),"🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,"",
+        ...activity,"💰 "+formatMoney(balance,ctx),"🎒 Materiales guardados: "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,"",
         ...(upgrading?cards.map(c=>{const w=state.roster[c.kind];return c.title+": "+(w?"Nv. "+w.level+" · ⚡"+w.velocidad+"/5 💰"+w.produccion+"/5 🛡️"+w.seguridad+"/5":"Sin contratar");}):paymentLines),
         "", "Detalles: "+prefix+"worker "+(upgrading?"mejorar":"info")+" <tipo>"
       ]);
@@ -327,7 +340,7 @@ export default {
         return {...card,body:lines.join("\n"),buttonId:buttons[0].id,buttonLabel:buttons[0].label,buttons};
       });
       const intro=frame(upgrading?"𝐌𝐄𝐉𝐎𝐑𝐀𝐒":"𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",[
-        ...activity,"💰 "+formatMoney(balance,ctx),"🎒 "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,
+        ...activity,"💰 "+formatMoney(balance,ctx),"🎒 Materiales guardados: "+state.materials+" · 🎟️ "+state.tickets+"/"+MAX_TICKETS,
         "Desliza · Contrata o mejora."
       ]);
       if(await sendWorkerCarousel(ctx,intro,slides))return;
