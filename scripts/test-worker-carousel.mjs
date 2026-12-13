@@ -20,7 +20,7 @@ test("unsupported transport returns false for plain text fallback",async()=>{
 });
 
 test("native carousel has a real imageMessage for every card and read-only buttons",()=>{
-  const entries=["minero","hacker","recolector","explorador"].map(kind=>({kind,title:kind,body:"Aura Reed "+kind,buttonId:".worker info "+kind,buttonLabel:"Ver"}));
+  const entries=["minero","hacker","recolector","explorador"].map(kind=>({kind,title:kind,body:"Aura Reed "+kind,buttonId:".worker info "+kind,buttonLabel:"Ver ficha",buttons:[{id:".worker info "+kind,label:"Ver ficha"},{id:".worker mejorar "+kind,label:"Mejoras"}]}));
   const media=entries.map((e,i)=>({directPath:"/test/"+i,mediaKey:new Uint8Array(32).fill(i+1),fileSha256:new Uint8Array(32),fileEncSha256:new Uint8Array(32),mimetype:"image/jpeg",width:960,height:320}));
   const wire=proto.Message.encode(buildWorkerCarousel("Trabajadores",entries,media)).finish();
   const decoded=proto.Message.decode(wire);
@@ -31,7 +31,8 @@ test("native carousel has a real imageMessage for every card and read-only butto
     assert.equal(cards[i].header.imageMessage.directPath,media[i].directPath);
     assert.ok(!cards[i].header.jpegThumbnail&&!cards[i].header.videoMessage);
     assert.equal(cards[i].body.text,entries[i].body);
-    assert.equal(JSON.parse(cards[i].nativeFlowMessage.buttons[0].buttonParamsJson).id,entries[i].buttonId);
+    assert.equal(cards[i].nativeFlowMessage.buttons.length,2);
+    assert.deepEqual(cards[i].nativeFlowMessage.buttons.map(b=>JSON.parse(b.buttonParamsJson)),entries[i].buttons.map(b=>({display_text:b.label,id:b.id})));
   }
   assert.throws(()=>buildWorkerCarousel("Trabajadores",entries,[]));
 });
