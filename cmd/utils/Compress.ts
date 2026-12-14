@@ -1,3 +1,4 @@
+import { pipeline } from "node:stream/promises";
 import type { CommandContext } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { downloadContentFromMessage } from "baileys";
@@ -101,17 +102,7 @@ export default {
 
     try {
       const stream = await downloadContentFromMessage(target.node, target.type);
-      const writeStream = fs.createWriteStream(tmpIn);
-
-      for await (const chunk of stream) {
-        writeStream.write(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        writeStream.end();
-        writeStream.on("finish", () => resolve());
-        writeStream.on("error", (err) => reject(err));
-      });
+      await pipeline(stream, fs.createWriteStream(tmpIn, { mode: 0o600 }));
 
       const originalStats = fs.statSync(tmpIn);
       const originalBytes = originalStats.size;
@@ -176,8 +167,6 @@ export default {
       const savedBytes = Math.max(0, originalBytes - finalBytes);
       const savedPercent = originalBytes > 0 ? ((savedBytes / originalBytes) * 100).toFixed(1) : "0.0";
 
-      const videoBuffer = fs.readFileSync(finalPath);
-
       const caption = [
         `🗜️ *${fytBold("COMPRESIÓN & LIMPIEZA MP4")}*`,
         `━━━━━━━━━━━━━━━━━━━━━━`,
@@ -191,7 +180,7 @@ export default {
       await sock.sendMessage(
         from,
         {
-          video: videoBuffer,
+          video: { url: finalPath },
           mimetype: "video/mp4",
           caption,
         },

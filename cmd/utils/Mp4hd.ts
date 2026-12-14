@@ -1,3 +1,4 @@
+import { pipeline } from "node:stream/promises";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -131,24 +132,9 @@ async function downloadVideoToFile(
   }
 
   const stream = await bMod.downloadContentFromMessage(target.node, target.type);
-  const writeStream = fs.createWriteStream(destPath);
-  let totalBytes = 0;
-
-  for await (const chunk of stream) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    totalBytes += buf.length;
-    if (!writeStream.write(buf)) {
-      await new Promise<void>((res) => writeStream.once("drain", () => res()));
-    }
-  }
-
-  await new Promise<void>((resolve, reject) => {
-    writeStream.end();
-    writeStream.on("finish", () => resolve());
-    writeStream.on("error", (err) => reject(err));
-  });
-
-  return totalBytes;
+  const output = fs.createWriteStream(destPath, { mode: 0o600 });
+  await pipeline(stream, output);
+  return output.bytesWritten;
 }
 
 function probeVideoFile(filePath: string, fileSizeBytes: number): Promise<VideoProbeInfo> {

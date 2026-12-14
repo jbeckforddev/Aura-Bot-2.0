@@ -28,6 +28,19 @@ try {
       assert.equal(reconnectStats().waiting, 0);
     }
     policy.reset(name);
+    // Un fallo de red entre rechazos no implica que WhatsApp aceptó la sesión.
+    for (const minutes of [15, 60, 360]) {
+      const denied = policy.schedule(name, true, enqueue, retry);
+      assert(denied.delay >= minutes * 60000 && denied.delay < (minutes + 1) * 60000);
+      mock.timers.tick(denied.delay);
+      await queue.shift()();
+      const network = policy.schedule(name, false, enqueue, retry);
+      assert.equal(network.attempt, 1);
+      mock.timers.tick(network.delay);
+      await queue.shift()();
+      policy.cancel(name);
+    }
+    policy.reset(name);
     const first = policy.schedule(name, true, enqueue, retry);
     assert.equal(first.attempt, 1);
     mock.timers.tick(first.delay);
@@ -40,7 +53,7 @@ try {
     }
     policy.reset(name);
   }
-  assert.equal(runs, 8);
+  assert.equal(runs, 20);
   for (let i = 0; i < 230; i++)
     subRetries.schedule(String(i), true, enqueue, retry);
   premiumRetries.schedule("other", false, enqueue, retry);

@@ -20,7 +20,7 @@ const t = performance.now();
 for (let i = 0; i < 20000; i++)
   db.hasRoles(pn, ["owner", "coowner", "mod", "premium"], lid);
 console.log("roles ms", performance.now() - t);
-const { handleMessage, GROUP_METADATA_CACHE } = await import("../handler.ts");
+const { handleMessage, GROUP_METADATA_CACHE, flushPendingContacts } = await import("../handler.ts");
 const group = "12345@g.us";
 const participants = Array.from({ length: 500 }, (_, i) => ({
   id: i + "@s.whatsapp.net",
@@ -78,6 +78,13 @@ for (let i = 0; i < 4900; i++) {
 }
 console.log("handler ms", performance.now() - start, count);
 assert.equal(count, 4900);
+let configReads = 0;
+Object.defineProperty(opts, "config", {
+  get() {
+    configReads++;
+    return {};
+  },
+});
 const shared = {
   key: { id: "shared", remoteJid: group, participant: pn, participantAlt: lid },
   message: { conversation: "hola" },
@@ -86,6 +93,7 @@ await Promise.all(
   sockets.map((socket) => handleMessage(socket, shared, "SUB", null, [], opts)),
 );
 assert.equal(count, 4901);
+assert.equal(configReads, 1);
 assert.equal(db.getGroupWeeklyRanking(group, "topMsgUsers")[0].count, 4901);
 const { findParticipant } = await import("../core/participantIndex.ts");
 assert.equal(findParticipant(participants, pn, lid).id, pn);
@@ -104,5 +112,48 @@ const report = await vitals.run({
 });
 assert.match(report, /4901 escrituras/);
 assert.equal(getRuntimeStats().traffic.duplicates, 244);
+// El secundario puede recibir el mensaje antes que el principal.
+const other = "54321@g.us";
+db.setGroup(other, { primaryBot: sockets[1].user.id });
+GROUP_METADATA_CACHE.set(other, { participants, subject: "primary" });
+const routed = { ...shared, key: { ...shared.key, remoteJid: other } };
+await handleMessage(sockets[0], routed, "SUB", null, [], opts);
+assert.equal(count, 4901);
+await handleMessage(sockets[1], routed, "SUB", null, [], opts);
+assert.equal(count, 4902);
+await handleMessage(sockets[2], routed, "SUB", null, [], opts);
+assert.equal(count, 4902);
+assert.equal(configReads, 3);
+assert.equal(getRuntimeStats().traffic.duplicates, 245);
+const writes = [];
+let reads = 0;
+const contactDb = Object.create(db);
+contactDb.getUser = () => {
+  reads++;
+  return { username: "Ana", pushName: "Ana", phone_number: "123456789", lid, data: { xp: 42 } };
+};
+contactDb.setUser = (sender, patch) => writes.push({ sender, patch });
+for (const [i, pushName] of ["Ana", "Ana", "Eva", "Eva"].entries()) {
+  const message = { ...shared, pushName, key: { ...shared.key, id: "contact" + i } };
+  await handleMessage(sockets[0], message, "SUB", null, [], { ...opts, db: contactDb });
+  flushPendingContacts(contactDb);
+}
+assert.equal(reads, 1);
+assert.deepEqual(writes, [{
+  sender: pn,
+  patch: { jid: pn, lid, username: "Eva", pushName: "Eva", phone_number: "123456789" },
+}]);
+// El cambio de nombre pendiente debe respetar el saldo más reciente.
+const rename = { ...shared, pushName: "Luz", key: { ...shared.key, id: "rename" } };
+await handleMessage(sockets[0], rename, "SUB", null, [], opts);
+db.setUser(pn, { coins: 4321, bank: 98765 });
+flushPendingContacts(db);
+const { default: Database } = await import("better-sqlite3");
+const sql = new Database(join(sandbox, "Aura.db"), { readonly: true });
+assert.deepEqual(
+  sql.prepare("SELECT username, coins, bank FROM users WHERE jid = ?").get(pn),
+  { username: "Luz", coins: 4321, bank: 98765 },
+);
+sql.close();
 console.log("OK: 245 sockets, permisos, ranking y deduplicación");
 process.exit(0);

@@ -3,6 +3,19 @@ import { Session } from "node:inspector/promises";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 
+export function cpuSource(url: string) {
+  const path = url.split(/[?#]/, 1)[0].replaceAll("\\", "/");
+  const parts = path.split("/");
+  const file = parts.pop()?.replace(/[^\w.-]/g, "").slice(-48) ?? "";
+  const index = parts.lastIndexOf("node_modules");
+  if (!file || index < 0) return file;
+  const first = parts[index + 1] ?? "";
+  const pkg = first.startsWith("@") ? first + "/" + (parts[index + 2] ?? "") : first;
+  return /^(?:@[\w.-]+\/)?[\w-][\w.-]*$/.test(pkg) && pkg.length <= 64
+    ? pkg + "/" + file
+    : file;
+}
+
 async function quota() {
   try {
     const raw = await readFile("/sys/fs/cgroup/cpu.stat", "utf8");
@@ -41,12 +54,7 @@ async function capture(trigger: string) {
         continue;
       }
       // Nunca conservar el perfil completo, argumentos, rutas absolutas ni consultas.
-      const file = frame.url
-        .split(/[?#]/)[0]
-        .split("/")
-        .pop()
-        ?.replace(/[^\w.-]/g, "")
-        .slice(-48);
+      const file = cpuSource(frame.url);
       const name =
         frame.functionName.replace(/[^\w.$ ()-]/g, "").slice(0, 55) ||
         "anónima";

@@ -4,7 +4,7 @@ export function createReconnectPolicy(premium: boolean) {
     string,
     { timer: NodeJS.Timeout; forbidden: boolean }
   >();
-  const failures = new Map<string, { forbidden: boolean; attempt: number }>();
+  const failures = new Map<string, { denials: number; network: number }>();
   const pauses = [15, 60, 360];
 
   function cancel(name: string) {
@@ -25,10 +25,11 @@ export function createReconnectPolicy(premium: boolean) {
     retry: () => Promise<void>,
   ) {
     cancel(name);
-    const previous = failures.get(name);
-    const attempt =
-      previous?.forbidden === forbidden ? previous.attempt + 1 : 1;
-    failures.set(name, { forbidden, attempt });
+    // Sólo reset() confirma la recuperación o el cierre de la sesión.
+    const counts = failures.get(name) ?? { denials: 0, network: 0 };
+    if (forbidden) counts.network = 0;
+    const attempt = forbidden ? ++counts.denials : ++counts.network;
+    failures.set(name, counts);
     let delay: number;
     if (forbidden) {
       const minutes = pauses[Math.min(attempt - 1, pauses.length - 1)];

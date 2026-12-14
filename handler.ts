@@ -189,7 +189,11 @@ const configuredLidCache = new LRUCache<string, string>({
   ttl: 30 * 60 * 1000,
 });
 
-const USER_DB_CACHE = new LRUCache<string, DatabaseUser>({
+type UserContact = Pick<
+  DatabaseUser,
+  "jid" | "lid" | "username" | "pushName" | "phone_number"
+>;
+const USER_DB_CACHE = new LRUCache<string, UserContact>({
   max: 20_000,
   ttl: 10 * 60 * 1000,
 });
@@ -574,6 +578,7 @@ async function matchesConfiguredNumber(
 async function handleMessageInternal(
   sock: ExtendedWASocket,
   rawMsg: proto.IWebMessageInfo,
+  groupMessageKey: string | null,
   botLabel = "MAIN",
   mainBotNum: string | null = null,
   activeBotsLive: ExtendedWASocket[] = [],
@@ -609,8 +614,10 @@ async function handleMessageInternal(
     const from = key?.remoteJid;
     if (!key || !from) return;
     const msg = rawMsg as WAMessage;
-    if ((msg.message?.groupStatusMentionMessage || msg.message?.groupStatusMessageV2) &&
-        await handleGroupStatus(sock, msg, runtimeDb)) return;
+    if (msg.message?.groupStatusMentionMessage || msg.message?.groupStatusMessageV2) {
+      if (await handleGroupStatus(sock, msg, runtimeDb)) return;
+      if (isProcessedGroupMessage(groupMessageKey)) return;
+    }
     if (from === "status@broadcast") return;
 
     const isGroup = from.endsWith("@g.us");
@@ -618,14 +625,6 @@ async function handleMessageInternal(
     if (isGroup && !groupData) {
       groupData = runtimeDb.getGroup(from);
       if (groupData) GROUP_DB_CACHE.set(from, groupData);
-    }
-    const groupMessageKey =
-      isGroup && !msg.key?.fromMe && msg.key?.id
-        ? `${from}:${msg.key.id}`
-        : null;
-    if (groupMessageKey && processedGroupMessages.has(groupMessageKey)) {
-      traffic.duplicates++;
-      return;
     }
     if (groupMessageKey && !groupData?.primaryBot) {
       processedGroupMessages.add(groupMessageKey);
@@ -872,30 +871,31 @@ async function handleMessageInternal(
     const senderNum = sender.split("@")[0];
 
     if (msg.pushName) {
-      let currentUser = USER_DB_CACHE.get(`user:${sender}`);
-      if (!currentUser) {
-        currentUser = (runtimeDb.getUser?.(sender, senderLid || undefined) ??
-          {}) as DatabaseUser;
-        USER_DB_CACHE.set(`user:${sender}`, currentUser);
-      }
+      const cached = USER_DB_CACHE.get(sender);
+      const current = cached ?? runtimeDb.getUser?.(sender, senderLid || undefined);
       const hasResolvedPhone = !sender.endsWith("@lid");
-      const nextContact = {
-        jid: hasResolvedPhone ? sender : null,
-        lid: senderLid || rawSenderLid || currentUser.lid || null,
-        username: msg.pushName,
-        pushName: msg.pushName,
-        phone_number: hasResolvedPhone ? senderNum : null,
-      };
-      const contactChanged =
-        currentUser.username !== nextContact.username ||
-        currentUser.pushName !== nextContact.pushName ||
-        currentUser.phone_number !== nextContact.phone_number ||
-        currentUser.lid !== nextContact.lid;
+      const phone = hasResolvedPhone ? senderNum : null;
+      const lid = senderLid || rawSenderLid || current?.lid || null;
+      const changed =
+        current?.username !== msg.pushName ||
+        current?.pushName !== msg.pushName ||
+        current?.phone_number !== phone ||
+        current?.lid !== lid;
 
-      if (contactChanged) {
-        USER_DB_CACHE.set(`user:${sender}`, { ...currentUser, ...nextContact });
-        pendingContactUpdates.set(sender, nextContact);
-        scheduleContactFlush(runtimeDb);
+      // No retener el perfil completo ni recrear el contacto en cada mensaje.
+      if (!cached || changed) {
+        const nextContact = {
+          jid: hasResolvedPhone ? sender : null,
+          lid,
+          username: msg.pushName,
+          pushName: msg.pushName,
+          phone_number: phone,
+        };
+        USER_DB_CACHE.set(sender, nextContact);
+        if (changed) {
+          pendingContactUpdates.set(sender, nextContact);
+          scheduleContactFlush(runtimeDb);
+        }
       }
     }
 
@@ -1779,6 +1779,12 @@ async function handleMessageInternal(
   }
 }
 
+function isProcessedGroupMessage(key: string | null) {
+  if (!key || !processedGroupMessages.has(key)) return false;
+  traffic.duplicates++;
+  return true;
+}
+
 export async function handleMessage(
   sock: ExtendedWASocket,
   rawMsg: proto.IWebMessageInfo,
@@ -1795,6 +1801,14 @@ export async function handleMessage(
   }
 
   const from = rawMsg.key?.remoteJid;
+  const groupMessageKey =
+    from?.endsWith("@g.us") && !rawMsg.key?.fromMe && rawMsg.key?.id
+      ? `${from}:${rawMsg.key.id}`
+      : null;
+  // Cada socket procesa sus estados antes de comprobar duplicados.
+  if (!content?.groupStatusMentionMessage && !content?.groupStatusMessageV2 &&
+      isProcessedGroupMessage(groupMessageKey)) return;
+
   let language = "es";
 
   if (from && from !== "status@broadcast") {
@@ -1828,6 +1842,7 @@ export async function handleMessage(
     handleMessageInternal(
       sock,
       rawMsg,
+      groupMessageKey,
       botLabel,
       mainBotNum,
       activeBotsLive,
