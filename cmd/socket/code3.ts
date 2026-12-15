@@ -55,7 +55,7 @@ type SessionStatus =
   | "cancelled";
 
 type PairingMethod = "code" | "qr";
-type CardMode = "webview" | "cta" | "galaxy";
+type CardMode = "cta" | "webview" | "galaxy";
 
 interface Code3Session {
   token: string;
@@ -182,7 +182,7 @@ async function qrToDataUrl(qrText: string): Promise<string> {
 function buildAdditionalBizNodes(
   chatJid: string,
   nativeFlowName: string,
-  nativeFlowVersion = "9",
+  nativeFlowVersion: string,
 ) {
   const nodes: any[] = [
     {
@@ -217,50 +217,55 @@ async function relayNativeInteractiveCard(params: {
   sock: ExtendedWASocket;
   chatJid: string;
   headerTitle: string;
+  headerSubtitle?: string;
   bodyText: string;
   footerText: string;
   buttons: Array<{ name: string; buttonParamsJson: string }>;
   mentions?: string[];
   flowNodeName?: string;
   flowNodeVersion?: string;
+  wrapViewOnce?: boolean;
 }): Promise<string> {
   const {
     sock,
     chatJid,
     headerTitle,
+    headerSubtitle = "",
     bodyText,
     footerText,
     buttons,
     mentions = [],
     flowNodeName = "mixed",
-    flowNodeVersion = "9",
+    flowNodeVersion = "2",
+    wrapViewOnce = false,
   } = params;
 
-  const payload = {
-    viewOnceMessage: {
-      message: {
-        messageContextInfo: {
-          deviceListMetadata: {},
-          deviceListMetadataVersion: 2,
-        },
-        interactiveMessage: {
-          body: { text: bodyText },
-          footer: { text: footerText },
-          header: {
-            title: headerTitle,
-            hasMediaAttachment: false,
-          },
-          nativeFlowMessage: {
-            buttons,
-            messageParamsJson: "",
-          },
-          contextInfo: {
-            mentionedJid: mentions,
-          },
-        },
+  const coreMessage = {
+    messageContextInfo: {
+      deviceListMetadata: {},
+      deviceListMetadataVersion: 2,
+    },
+    interactiveMessage: {
+      body: { text: bodyText },
+      footer: { text: footerText },
+      header: {
+        title: headerTitle,
+        subtitle: headerSubtitle,
+        hasMediaAttachment: false,
+      },
+      nativeFlowMessage: {
+        buttons,
+        messageParamsJson: "",
+      },
+      contextInfo: {
+        mentionedJid: mentions,
       },
     },
   };
+
+  const payload = wrapViewOnce
+    ? { viewOnceMessage: { message: coreMessage } }
+    : coreMessage;
 
   const waMsg = generateWAMessageFromContent(chatJid, payload as any, {
     userJid: sock.user?.id || chatJid,
@@ -756,7 +761,8 @@ async function sendWhatsAppStatus(
   if (
     fromClose &&
     session.status === "code_ready" &&
-    session.pairingCode
+    session.pairingCode &&
+    !session.chatJid.endsWith("@g.us")
   ) {
     try {
       await relayNativeInteractiveCard({
@@ -771,6 +777,8 @@ async function sendWhatsAppStatus(
           `Toca el botón para copiarlo y vincularlo. Te avisaré aquí apenas conecte.`,
         footerText: "Aura Reed · Vinculación en vivo",
         mentions,
+        flowNodeName: "mixed",
+        flowNodeVersion: "2",
         buttons: [
           {
             name: "cta_copy",
@@ -1031,7 +1039,6 @@ function renderInAppFormPage(token: string, defaultPremToken: string): string {
     --surface: #182229;
     --border: rgba(255, 255, 255, 0.09);
     --accent: #00a884;
-    --accent-2: #008069;
     --violet: #8b5cf6;
     --text: #e9edef;
     --muted: #8696a0;
@@ -1250,7 +1257,7 @@ function renderInAppFormPage(token: string, defaultPremToken: string): string {
 <body>
   <div class="sheet">
     <div class="header">
-      <div class="pill-brand"><span class="dot"></span> AURA REED · IN-APP FORM</div>
+      <div class="pill-brand"><span class="dot"></span> AURA REED · FORMULARIO</div>
       <span id="liveTxt" style="font-size:11px;color:#8696a0;">Conectado</span>
     </div>
 
@@ -1495,7 +1502,7 @@ function renderInAppFormPage(token: string, defaultPremToken: string): string {
       codeBox.style.display = "block";
       copyBtn.style.display = "block";
       stepsBox.innerHTML =
-        "<li>Copia el código y cierra esta ventana con la <b>X</b>.</li>" +
+        "<li>Copia el código y cierra esta ventana.</li>" +
         "<li>Ve a <b>Dispositivos vinculados → Vincular con número</b> y pégalo.</li>" +
         "<li>El bot te confirmará en el chat en cuanto conecte.</li>";
       stepsBox.style.display = "block";
@@ -1970,7 +1977,7 @@ export default {
   aliases: COMMAND_NAMES,
   category: "subbot",
   description:
-    "Envía una tarjeta interactiva nativa dentro de WhatsApp (open_webview in-app, cta_url o galaxy_message) para vincularse como Sub-Bot.",
+    "Envía una tarjeta interactiva nativa (cta_url, open_webview o galaxy_message) para vincularse como Sub-Bot.",
   cooldown: 5,
 
   async run(ctx: CommandContext) {
@@ -1983,16 +1990,18 @@ export default {
     const rawInput = String(text || args.join(" ") || "").trim();
     const galaxyMatch = rawInput.match(/(?:^|\s)--galaxy(?:=(\d+))?(?:\s|$)/i);
     const wantsGalaxy = Boolean(galaxyMatch);
-    const wantsCta = /(?:^|\s)--cta(?:\s|$)/i.test(rawInput);
+    const wantsWebview = /(?:^|\s)--webview(?:\s|$)/i.test(rawInput);
+    const wantsDm = /(?:^|\s)--dm(?:\s|$)/i.test(rawInput);
+    const wrapViewOnce = /(?:^|\s)--v1(?:\s|$)/i.test(rawInput);
     const cardMode: CardMode = wantsGalaxy
       ? "galaxy"
-      : wantsCta
-        ? "cta"
-        : "webview";
+      : wantsWebview
+        ? "webview"
+        : "cta";
 
     const cleanPremToken = sanitizeToken(
       rawInput
-        .replace(/(?:^|\s)--(?:galaxy(?:=\d+)?|cta)(?=\s|$)/gi, " ")
+        .replace(/(?:^|\s)--(?:galaxy(?:=\d+)?|webview|cta|dm|v1)(?=\s|$)/gi, " ")
         .trim()
         .split(/\s+/)[0] || "",
     );
@@ -2009,6 +2018,8 @@ export default {
       }
     }
 
+    const targetChatJid =
+      wantsDm && from.endsWith("@g.us") && sender ? sender : from;
     const token = randomBytes(20).toString("hex");
     const flowToken = `aura_g3_${randomBytes(10).toString("hex")}`;
 
@@ -2016,7 +2027,7 @@ export default {
       token,
       flowToken,
       requester: sender,
-      chatJid: from,
+      chatJid: targetChatJid,
       sock,
       prefixUsed: prefix,
       cardMode,
@@ -2054,7 +2065,7 @@ export default {
       try {
         await relayNativeInteractiveCard({
           sock,
-          chatJid: from,
+          chatJid: targetChatJid,
           headerTitle: "⚡ AURA REED · SUB-BOT FLOW",
           bodyText:
             `Hola bro @${tag}, abre el formulario nativo y llena tus datos para recibir el código de Sub-Bot.`,
@@ -2062,6 +2073,7 @@ export default {
           mentions,
           flowNodeName: "galaxy_message",
           flowNodeVersion: "9",
+          wrapViewOnce,
           buttons: [
             {
               name: "galaxy_message",
@@ -2082,6 +2094,12 @@ export default {
             },
           ],
         });
+        if (targetChatJid !== from) {
+          await reply({
+            text: `📩 @${tag} te envié el Flow interactivo a tu privado.`,
+            mentions,
+          });
+        }
         void react("📋").catch(() => undefined);
         return;
       } catch (err) {
@@ -2110,16 +2128,8 @@ export default {
     const formUrl = `${publicBaseUrl}/code3/${token}`;
 
     const primaryButton =
-      cardMode === "cta"
+      cardMode === "webview"
         ? {
-            name: "cta_url",
-            buttonParamsJson: JSON.stringify({
-              display_text: "Llenar formulario",
-              url: formUrl,
-              merchant_url: formUrl,
-            }),
-          }
-        : {
             name: "open_webview",
             buttonParamsJson: JSON.stringify({
               title: "Llenar formulario",
@@ -2128,60 +2138,52 @@ export default {
                 url: formUrl,
               },
             }),
+          }
+        : {
+            name: "cta_url",
+            buttonParamsJson: JSON.stringify({
+              display_text: "Llenar formulario",
+              url: formUrl,
+              merchant_url: formUrl,
+            }),
           };
 
     try {
       await relayNativeInteractiveCard({
         sock,
-        chatJid: from,
+        chatJid: targetChatJid,
         headerTitle: "⚡ AURA REED · SUB-BOT",
+        headerSubtitle: "Portal interactivo en vivo",
         bodyText:
-          `Hola bro @${tag}, toca el botón de abajo para llenar el formulario dentro de WhatsApp y te daremos el código para ser *Sub-Bot*.\n\n` +
+          `Hola bro @${tag}, toca el botón de abajo para llenar el formulario y recibir tu código de *Sub-Bot*.\n\n` +
           `• *Campos:* prefijo de país, número y nombre\n` +
           `• *Válido por:* 10 minutos\n` +
           `• Al cerrar el formulario te avisaré aquí si fuiste vinculado con éxito.`,
-        footerText: "Aura Reed · Vinculación In-App",
+        footerText: "Aura Reed · Sub-Bot System",
         mentions,
         flowNodeName: "mixed",
-        flowNodeVersion: "9",
+        flowNodeVersion: "2",
+        wrapViewOnce,
         buttons: [primaryButton],
       });
+      if (targetChatJid !== from) {
+        await reply({
+          text: `📩 @${tag} te envié el formulario interactivo directo a tu privado.`,
+          mentions,
+        });
+      }
       void react("⚡").catch(() => undefined);
       return;
     } catch {
-      try {
-        await relayNativeInteractiveCard({
-          sock,
-          chatJid: from,
-          headerTitle: "⚡ AURA REED · SUB-BOT",
-          bodyText:
-            `Hola bro @${tag}, toca el botón para llenar el formulario y recibir tu código de *Sub-Bot*.`,
-          footerText: "Aura Reed",
-          mentions,
-          flowNodeName: "mixed",
-          flowNodeVersion: "9",
-          buttons: [
-            {
-              name: "cta_url",
-              buttonParamsJson: JSON.stringify({
-                display_text: "Llenar formulario",
-                url: formUrl,
-                merchant_url: formUrl,
-              }),
-            },
-          ],
-        });
-        void react("⚡").catch(() => undefined);
-        return;
-      } catch {
-        void react("🌐").catch(() => undefined);
-        return reply(
+      void react("🌐").catch(() => undefined);
+      return reply({
+        text:
           `╭〔 📋 ${fytBold("FORMULARIO SUB-BOT")} 〕⬣\n` +
-            `┃ Hola bro @${tag}, abre el formulario aquí:\n` +
-            `┃ ${formUrl}\n` +
-            `╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
-        );
-      }
+          `┃ Hola bro @${tag}, abre el formulario aquí:\n` +
+          `┃ ${formUrl}\n` +
+          `╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
+        mentions,
+      });
     }
   },
 };
