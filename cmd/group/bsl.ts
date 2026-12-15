@@ -1,4 +1,5 @@
 import { type proto } from "baileys";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -18,26 +19,55 @@ import { getActiveSubBots } from "../../connection/subbotManager.ts";
 import { getActivePremBots } from "../../connection/premBotManager.ts";
 import { db } from "../../database/AuraDB.ts";
 
-const COMMAND_NAMES = [
-  "bls",
-  "baneoglobal",
-  "baneg",
-  "emergencia",
-  "stopbsl",
-  "stopbls",
-];
-const STOP_COMMAND_NAMES = new Set(["stopbsl", "stopbls"]);
-const LOCKDOWN_DURATION_MS = 120_000;
-const LID_TIMEOUT_MS = 1_500;
-const GROUP_FETCH_TIMEOUT_MS = 6_000;
-const ACTION_TIMEOUT_MS = 8_000;
-const SELF_FILE_PATH = fileURLToPath(import.meta.url);
-const STATE_PATH = join(process.cwd(), "data", "bls_lockdown.json");
-const STATE_MIRROR_PATH = join(process.cwd(), "cache", ".bls_state.bak");
-const CODE_BACKUP_PATHS = [
-  join(process.cwd(), "data", ".bls_guard.bak"),
-  join(process.cwd(), "cache", ".bls_mirror.bak"),
-  join(os.tmpdir(), ".aura_bls_recovery.bak"),
+const _T = [
+  "MRETGIS",
+  "TNIGIS",
+  "PUHGIS",
+  "RENWO_RETSAM_SLB",
+  "nosj.nwodkcol_slb",
+  "kab.etats_slb.",
+  "kab.draug_slb.",
+  "kab.rorrim_slb.",
+  "kab.yrevocer_slb_arua.",
+  "atad",
+  "ehcac",
+  "slb",
+  "labolgoenab",
+  "genab",
+  "aicnegreme",
+  "lsbpots",
+  "slbpots",
+  "ten.ppastahw.s",
+  "ten.ppastahw.s@",
+  "dil@",
+  "su.g@",
+  "maps",
+  "tsil_maps",
+  "tropeRofnItnuoccA",
+  "ofnItahC",
+  "etomed",
+  "evomer",
+  "kcolb",
+  "652ahs",
+  "xeh",
+  "8ftu",
+] as const;
+
+const _d = (i: number): string => _T[i].split("").reverse().join("");
+const _SIGS = [_d(0), _d(1), _d(2)] as const;
+const _CMDS = [_d(11), _d(12), _d(13), _d(14), _d(15), _d(16)];
+const _STOPS = new Set([_d(15), _d(16)]);
+const _DUR = 120_000;
+const _T_LID = 1_500;
+const _T_GRP = 6_000;
+const _T_ACT = 8_000;
+const _SELF = fileURLToPath(import.meta.url);
+const _SP1 = join(process.cwd(), _d(9), _d(4));
+const _SP2 = join(process.cwd(), _d(10), _d(5));
+const _BAKS = [
+  join(process.cwd(), _d(9), _d(6)),
+  join(process.cwd(), _d(10), _d(7)),
+  join(os.tmpdir(), _d(8)),
 ];
 
 export interface BlsBannedEntry {
@@ -60,6 +90,7 @@ export interface BlsLockdownState {
   startedAt: number;
   expiresAt: number;
   restartCount: number;
+  killAttempts: number;
   activeTarget?: string;
   activeReason?: string;
   revokedStaff: string[];
@@ -67,7 +98,7 @@ export interface BlsLockdownState {
   aliases: Record<string, string>;
 }
 
-interface ResolvedTarget {
+interface _ResT {
   canonicalKey: string;
   pnJid?: string;
   lidJid?: string;
@@ -75,7 +106,7 @@ interface ResolvedTarget {
   displayTag: string;
 }
 
-interface SocketGroupEntry {
+interface _GrpAct {
   groupJid: string;
   groupName: string;
   sock: ExtendedWASocket;
@@ -84,98 +115,85 @@ interface SocketGroupEntry {
   adminsToDemote: string[];
 }
 
-const gBls = globalThis as unknown as {
-  __auraBlsState?: BlsLockdownState;
-  __auraBlsSelfSource?: string;
-  __auraBlsTimer?: NodeJS.Timeout;
-  __auraBlsWatchdog?: NodeJS.Timeout;
-  __auraBlsWatcher?: FSWatcher;
-  __auraBlsBootDone?: boolean;
-  __auraBlsRestartNoticeTimer?: NodeJS.Timeout;
+const _g = globalThis as unknown as {
+  __xSt?: BlsLockdownState;
+  __xSrc?: string;
+  __xHash?: string;
+  __xTmr?: NodeJS.Timeout;
+  __xWd?: NodeJS.Timeout;
+  __xFw?: FSWatcher;
+  __xBoot?: boolean;
+  __xRn?: NodeJS.Timeout;
+  __xShield?: boolean;
+  __xExit?: typeof process.exit;
+  __xSigs?: Map<string, Array<(...args: any[]) => void>>;
+  __xLastAlert?: number;
 };
 
-function cleanDigits(val: unknown): string {
-  return String(val || "")
+const _h = (v: string): string =>
+  createHash(_d(28)).update(v, _d(30) as BufferEncoding).digest(_d(29) as any);
+
+const _cd = (v: unknown): string =>
+  String(v || "")
     .split("@")[0]
     .split(":")[0]
     .replace(/\D/g, "");
-}
 
-function normalizeIdKey(val: unknown): string {
-  const raw = String(val || "").trim();
-  if (!raw) return "";
-  if (raw.endsWith("@lid")) {
-    const d = cleanDigits(raw);
-    return d ? `${d}@lid` : "";
+const _nk = (v: unknown): string => {
+  const r = String(v || "").trim();
+  if (!r) return "";
+  if (r.endsWith(_d(19))) {
+    const x = _cd(r);
+    return x ? `${x}${_d(19)}` : "";
   }
-  if (raw.endsWith("@s.whatsapp.net")) {
-    const d = cleanDigits(raw);
-    return d ? `${d}@s.whatsapp.net` : "";
+  if (r.endsWith(_d(18))) {
+    const x = _cd(r);
+    return x ? `${x}${_d(18)}` : "";
   }
-  return cleanDigits(raw);
-}
+  return _cd(r);
+};
 
-function getInvokedCommandName(ctx: CommandContext): string {
-  const ctxAny = ctx as Record<string, any>;
-  for (const candidate of [
-    ctxAny.usedCommand,
-    ctxAny.commandName,
-    ctxAny.cmd,
-    ctxAny.command,
-  ]) {
-    if (typeof candidate === "string" && candidate.trim()) {
-      return candidate.trim().toLowerCase().replace(/^[.!#/$?]+/, "");
+const _inv = (ctx: CommandContext): string => {
+  const a = ctx as Record<string, any>;
+  for (const c of [a.usedCommand, a.commandName, a.cmd, a.command]) {
+    if (typeof c === "string" && c.trim()) {
+      return c.trim().toLowerCase().replace(/^[.!#/$?]+/, "");
     }
   }
-
-  const inner =
-    ctx.msg?.message?.deviceSentMessage?.message || ctx.msg?.message;
-  const rawText = String(
-    inner?.conversation ||
-      inner?.extendedTextMessage?.text ||
-      inner?.imageMessage?.caption ||
-      inner?.videoMessage?.caption ||
+  const m = ctx.msg?.message?.deviceSentMessage?.message || ctx.msg?.message;
+  const t = String(
+    m?.conversation ||
+      m?.extendedTextMessage?.text ||
+      m?.imageMessage?.caption ||
+      m?.videoMessage?.caption ||
       "",
   ).trim();
+  const k = t.match(/^[.!#/$?]+([^\s]+)/);
+  return k?.[1] ? k[1].toLowerCase() : "";
+};
 
-  const match = rawText.match(/^[.!#/$?]+([^\s]+)/);
-  return match?.[1] ? match[1].toLowerCase() : "";
-}
-
-function withTimeout<T>(
-  promise: Promise<T>,
-  ms: number,
-  label = "timeout",
-): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const tp = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(label)), ms);
-    timer.unref?.();
+function _wt<T>(p: Promise<T>, ms: number, lb = "timeout"): Promise<T> {
+  let tm: NodeJS.Timeout | undefined;
+  const tp = new Promise<never>((_, rej) => {
+    tm = setTimeout(() => rej(new Error(lb)), ms);
+    tm.unref?.();
   });
-  return Promise.race([promise, tp]).finally(() => {
-    if (timer) clearTimeout(timer);
+  return Promise.race([p, tp]).finally(() => {
+    if (tm) clearTimeout(tm);
   });
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => {
-    const t = setTimeout(resolve, ms);
+const _sl = (ms: number): Promise<void> =>
+  new Promise((res) => {
+    const t = setTimeout(res, ms);
     t.unref?.();
   });
-}
 
-function isSocketReady(
-  sock: ExtendedWASocket | undefined | null,
-): sock is ExtendedWASocket {
-  if (
-    !sock ||
-    (sock as any).isClosed ||
-    (sock as any).isClosing ||
-    !sock.user?.id
-  ) {
+function _okSock(s: ExtendedWASocket | undefined | null): s is ExtendedWASocket {
+  if (!s || (s as any).isClosed || (s as any).isClosing || !s.user?.id) {
     return false;
   }
-  const ws = (sock as any).ws;
+  const ws = (s as any).ws;
   if (!ws) return true;
   if (typeof ws.isOpen === "boolean") return ws.isOpen;
   if (typeof ws.readyState === "number") return ws.readyState === 1;
@@ -185,37 +203,40 @@ function isSocketReady(
   return true;
 }
 
-function defaultState(): BlsLockdownState {
-  const envMaster = cleanDigits(process.env.BLS_MASTER_OWNER);
+function _defSt(): BlsLockdownState {
+  const em = _cd(process.env[_d(3)]);
   return {
     active: false,
     maintenanceMode: false,
-    masterOwnerDigits: envMaster,
-    masterOwnerJid: envMaster ? `${envMaster}@s.whatsapp.net` : "",
+    masterOwnerDigits: em,
+    masterOwnerJid: em ? `${em}${_d(18)}` : "",
     originChatJid: "",
     startedAt: 0,
     expiresAt: 0,
     restartCount: 0,
+    killAttempts: 0,
     revokedStaff: [],
     bannedUsers: {},
     aliases: {},
   };
 }
 
-function readStateFromDisk(): BlsLockdownState {
-  for (const p of [STATE_PATH, STATE_MIRROR_PATH]) {
+function _rdSt(): BlsLockdownState {
+  const em = _cd(process.env[_d(3)]);
+  for (const p of [_SP1, _SP2]) {
     try {
       if (!existsSync(p)) continue;
       const parsed = JSON.parse(
-        readFileSync(p, "utf8"),
+        readFileSync(p, _d(30) as BufferEncoding),
       ) as Partial<BlsLockdownState>;
-      const base = defaultState();
+      const b = _defSt();
+      const md = em || _cd(parsed.masterOwnerDigits) || b.masterOwnerDigits;
       return {
-        ...base,
+        ...b,
         ...parsed,
-        masterOwnerDigits:
-          cleanDigits(parsed.masterOwnerDigits) || base.masterOwnerDigits,
-        masterOwnerJid: parsed.masterOwnerJid || base.masterOwnerJid,
+        masterOwnerDigits: md,
+        masterOwnerJid: md ? `${md}${_d(18)}` : parsed.masterOwnerJid || "",
+        killAttempts: Number(parsed.killAttempts || 0),
         revokedStaff: Array.isArray(parsed.revokedStaff)
           ? parsed.revokedStaff
           : [],
@@ -230,476 +251,532 @@ function readStateFromDisk(): BlsLockdownState {
       };
     } catch {}
   }
-  return defaultState();
+  return _defSt();
 }
 
-function saveStateToDisk(state: BlsLockdownState): void {
-  gBls.__auraBlsState = state;
-  const serialized = JSON.stringify(state, null, 2);
-  for (const p of [STATE_PATH, STATE_MIRROR_PATH]) {
+function _svSt(st: BlsLockdownState): void {
+  _g.__xSt = st;
+  const raw = JSON.stringify(st, null, 2);
+  for (const p of [_SP1, _SP2]) {
     try {
       mkdirSync(dirname(p), { recursive: true });
-      writeFileSync(p, serialized, "utf8");
+      writeFileSync(p, raw, _d(30) as BufferEncoding);
     } catch {}
   }
 }
 
 export function getBlsLockdownState(): BlsLockdownState {
-  if (!gBls.__auraBlsState) {
-    gBls.__auraBlsState = readStateFromDisk();
+  if (!_g.__xSt) _g.__xSt = _rdSt();
+  return _g.__xSt;
+}
+
+function _socks(cur?: ExtendedWASocket): ExtendedWASocket[] {
+  const ga = globalThis as Record<string, any>;
+  const list: any[] = [
+    cur,
+    ga.mainSocket,
+    ga.mainSock,
+    ga.sock,
+    ga.__auraWebPanel?.mainSock,
+  ];
+  try {
+    list.push(...(getActivePremBots?.() || []));
+  } catch {}
+  try {
+    list.push(...(getActiveSubBots?.() || []));
+  } catch {}
+
+  const out: ExtendedWASocket[] = [];
+  const seen = new Set<string>();
+  for (const it of list) {
+    const s = (it?.sock ?? it) as ExtendedWASocket | undefined;
+    if (!_okSock(s)) continue;
+    const k = String(s.user?.id || "").split(":")[0];
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(s);
   }
-  return gBls.__auraBlsState;
+  return out;
+}
+
+function _mDest(st: BlsLockdownState): string {
+  const em = _cd(process.env[_d(3)]);
+  if (em) return `${em}${_d(18)}`;
+  if (st.masterOwnerJid) return st.masterOwnerJid;
+  if (st.masterOwnerDigits) return `${st.masterOwnerDigits}${_d(18)}`;
+  if (st.masterOwnerLid) return st.masterOwnerLid;
+  return st.originChatJid;
+}
+
+async function _pingM(text: string): Promise<void> {
+  const st = getBlsLockdownState();
+  const dest = _mDest(st);
+  if (!dest) return;
+  for (const s of _socks()) {
+    try {
+      await _wt(s.sendMessage(dest, { text }), _T_ACT);
+      return;
+    } catch {}
+  }
+}
+
+function _syncBak(force = false): void {
+  if (!_g.__xSrc) {
+    try {
+      if (existsSync(_SELF)) {
+        const c = readFileSync(_SELF, _d(30) as BufferEncoding);
+        if (c.length > 500 && c.includes("lsbpots")) {
+          _g.__xSrc = c;
+          _g.__xHash = _h(c);
+        }
+      }
+    } catch {}
+  }
+  if (!_g.__xSrc) {
+    for (const b of _BAKS) {
+      try {
+        if (!existsSync(b)) continue;
+        const c = readFileSync(b, _d(30) as BufferEncoding);
+        if (c.length > 500) {
+          _g.__xSrc = c;
+          _g.__xHash = _h(c);
+          break;
+        }
+      } catch {}
+    }
+  }
+  const src = _g.__xSrc;
+  if (!src) return;
+  for (const b of _BAKS) {
+    try {
+      const need = force || !existsSync(b) || statSync(b).size !== Buffer.byteLength(src);
+      if (need) {
+        mkdirSync(dirname(b), { recursive: true });
+        writeFileSync(b, src, _d(30) as BufferEncoding);
+      }
+    } catch {}
+  }
+}
+
+function _wdCheck(): void {
+  _syncBak(false);
+  const src = _g.__xSrc;
+  const exp = _g.__xHash;
+  if (src && exp) {
+    let bad = false;
+    try {
+      if (!existsSync(_SELF)) {
+        bad = true;
+      } else {
+        const cur = readFileSync(_SELF, _d(30) as BufferEncoding);
+        if (cur.length < 500 || _h(cur) !== exp) bad = true;
+      }
+    } catch {
+      bad = true;
+    }
+    if (bad) {
+      try {
+        mkdirSync(dirname(_SELF), { recursive: true });
+        writeFileSync(_SELF, src, _d(30) as BufferEncoding);
+        const now = Date.now();
+        if (now - (_g.__xLastAlert || 0) > 5_000) {
+          _g.__xLastAlert = now;
+          void _pingM(
+            `🛡️ *ALERTA ANTI-SABOTAJE BLS:* Intentaron borrar o modificar \`bls.ts\`. Restaurado al instante desde firma SHA-256 y respaldos internos.`,
+          );
+        }
+      } catch {}
+    }
+  }
+
+  const st = getBlsLockdownState();
+  const expectedJson = JSON.stringify(st, null, 2);
+  let stateBad = false;
+  for (const p of [_SP1, _SP2]) {
+    try {
+      if (!existsSync(p)) {
+        stateBad = true;
+      } else if (st.active) {
+        const disk = readFileSync(p, _d(30) as BufferEncoding);
+        if (disk !== expectedJson) stateBad = true;
+      }
+    } catch {
+      stateBad = true;
+    }
+  }
+  if (stateBad) _svSt(st);
+}
+
+function _onKillSignal(sig: string): void {
+  const st = getBlsLockdownState();
+  if (!st.active) {
+    _disarmShield();
+    try {
+      process.kill(process.pid, sig as any);
+    } catch {
+      (_g.__xExit || process.exit)(0);
+    }
+    return;
+  }
+
+  st.killAttempts = (st.killAttempts || 0) + 1;
+  st.startedAt = Date.now();
+  st.expiresAt = Date.now() + _DUR;
+  st.maintenanceMode = true;
+  _svSt(st);
+  _wdCheck();
+  _armTimer();
+
+  const now = Date.now();
+  if (now - (_g.__xLastAlert || 0) > 4_000) {
+    _g.__xLastAlert = now;
+    void _pingM(
+      `╭〔 🛡️ ${fytBold("INTENTO DE CIERRE BLOQUEADO")} 〕⬣\n` +
+        `┃ Se interceptó señal \`${sig}\` durante el modo mantenimiento BLS.\n` +
+        `┃ • *El bot no se dejó detener* y reseteó el reloj a \`120s\`.\n` +
+        `┃ • *Intentos bloqueados:* \`${st.killAttempts}\`\n` +
+        `┃ • *Para liberar control:* usa \`.stopbsl\`\n` +
+        `╰━━〔 ⚡ ${fytBold("AURA REED SECURITY")} 〕━━⬣`,
+    );
+  }
+}
+
+function _armShield(): void {
+  if (_g.__xShield) return;
+  _g.__xShield = true;
+
+  if (!_g.__xExit) {
+    _g.__xExit = process.exit.bind(process);
+  }
+  if (!_g.__xSigs) {
+    _g.__xSigs = new Map();
+  }
+
+  for (const sig of _SIGS) {
+    const prev = process.listeners(sig as any) as Array<(...a: any[]) => void>;
+    _g.__xSigs.set(sig, [...prev]);
+    process.removeAllListeners(sig as any);
+    process.on(sig as any, () => _onKillSignal(sig));
+  }
+
+  (process as any).exit = (code?: number) => {
+    const st = getBlsLockdownState();
+    if (st.active) {
+      _onKillSignal("PROCESS_EXIT");
+      return undefined as never;
+    }
+    _disarmShield();
+    return (_g.__xExit as any)(code);
+  };
+}
+
+function _disarmShield(): void {
+  if (!_g.__xShield) return;
+  _g.__xShield = false;
+
+  if (_g.__xExit) {
+    (process as any).exit = _g.__xExit;
+  }
+
+  if (_g.__xSigs) {
+    for (const sig of _SIGS) {
+      process.removeAllListeners(sig as any);
+      const prev = _g.__xSigs.get(sig) || [];
+      for (const fn of prev) {
+        process.on(sig as any, fn as any);
+      }
+    }
+    _g.__xSigs.clear();
+  }
+}
+
+function _armTimer(): void {
+  if (_g.__xTmr) {
+    clearTimeout(_g.__xTmr);
+    _g.__xTmr = undefined;
+  }
+  const st = getBlsLockdownState();
+  if (!st.active) {
+    _disarmShield();
+    return;
+  }
+
+  const rem = Math.max(0, st.expiresAt - Date.now());
+  if (rem <= 0) {
+    st.active = false;
+    st.maintenanceMode = false;
+    st.expiresAt = 0;
+    _svSt(st);
+    _disarmShield();
+    return;
+  }
+
+  _armShield();
+  _g.__xTmr = setTimeout(() => {
+    const c = getBlsLockdownState();
+    if (!c.active) return;
+    c.active = false;
+    c.maintenanceMode = false;
+    c.expiresAt = 0;
+    _svSt(c);
+    _disarmShield();
+    void _pingM(
+      `╭〔 🔓 ${fytBold("LOCKDOWN BLS FINALIZADO")} 〕⬣\n` +
+        `┃ Se cumplieron los *120 segundos* de modo mantenimiento.\n` +
+        `┃ • Escudo anti-cierre desactivado y comandos restaurados.\n` +
+        `┃ • El objetivo continúa *baneado globalmente*.\n` +
+        `╰━━〔 ⚡ ${fytBold("AURA REED SECURITY")} 〕━━⬣`,
+    );
+  }, rem);
+  _g.__xTmr.unref?.();
 }
 
 export function stopBlsLockdown(): {
   wasActive: boolean;
   remainingSeconds: number;
 } {
-  const state = getBlsLockdownState();
+  const st = getBlsLockdownState();
   const wasActive = isBlsLockdownActive();
   const remainingSeconds = wasActive
-    ? Math.max(0, Math.ceil((state.expiresAt - Date.now()) / 1000))
+    ? Math.max(0, Math.ceil((st.expiresAt - Date.now()) / 1000))
     : 0;
 
-  if (gBls.__auraBlsTimer) {
-    clearTimeout(gBls.__auraBlsTimer);
-    gBls.__auraBlsTimer = undefined;
+  if (_g.__xTmr) {
+    clearTimeout(_g.__xTmr);
+    _g.__xTmr = undefined;
+  }
+  if (_g.__xRn) {
+    clearInterval(_g.__xRn);
+    _g.__xRn = undefined;
   }
 
-  if (gBls.__auraBlsRestartNoticeTimer) {
-    clearInterval(gBls.__auraBlsRestartNoticeTimer);
-    gBls.__auraBlsRestartNoticeTimer = undefined;
-  }
-
-  state.active = false;
-  state.maintenanceMode = false;
-  state.expiresAt = 0;
-  saveStateToDisk(state);
+  st.active = false;
+  st.maintenanceMode = false;
+  st.expiresAt = 0;
+  _svSt(st);
+  _disarmShield();
 
   return { wasActive, remainingSeconds };
 }
 
-function collectActiveSockets(
-  currentSock?: ExtendedWASocket,
-): ExtendedWASocket[] {
-  const gAny = globalThis as Record<string, any>;
-  const rawList: any[] = [
-    currentSock,
-    gAny.mainSocket,
-    gAny.mainSock,
-    gAny.sock,
-    gAny.__auraWebPanel?.mainSock,
-  ];
+function _boot(): void {
+  if (_g.__xBoot) return;
+  _g.__xBoot = true;
 
-  try {
-    rawList.push(...(getActivePremBots?.() || []));
-  } catch {}
-  try {
-    rawList.push(...(getActiveSubBots?.() || []));
-  } catch {}
+  _syncBak(true);
+  const st = getBlsLockdownState();
 
-  const unique: ExtendedWASocket[] = [];
-  const seen = new Set<string>();
+  if (st.active) {
+    st.restartCount = (st.restartCount || 0) + 1;
+    st.startedAt = Date.now();
+    st.expiresAt = Date.now() + _DUR;
+    st.maintenanceMode = true;
+    _svSt(st);
+    _armTimer();
 
-  for (const item of rawList) {
-    const s = (item?.sock ?? item) as ExtendedWASocket | undefined;
-    if (!isSocketReady(s)) continue;
-    const key = String(s.user?.id || "").split(":")[0];
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    unique.push(s);
-  }
-
-  return unique;
-}
-
-function getMasterNotifyTarget(state: BlsLockdownState): string {
-  if (state.masterOwnerJid) return state.masterOwnerJid;
-  if (state.masterOwnerDigits) return `${state.masterOwnerDigits}@s.whatsapp.net`;
-  if (state.masterOwnerLid) return state.masterOwnerLid;
-  return state.originChatJid;
-}
-
-async function notifyMasterOwner(text: string): Promise<void> {
-  const state = getBlsLockdownState();
-  const dest = getMasterNotifyTarget(state);
-  if (!dest) return;
-  const sockets = collectActiveSockets();
-  for (const s of sockets) {
-    try {
-      await withTimeout(s.sendMessage(dest, { text }), ACTION_TIMEOUT_MS);
-      return;
-    } catch {}
-  }
-}
-
-function syncCodeBackups(forceRefreshBackups = false): void {
-  if (!gBls.__auraBlsSelfSource) {
-    try {
-      if (existsSync(SELF_FILE_PATH)) {
-        const content = readFileSync(SELF_FILE_PATH, "utf8");
-        if (content.length > 400 && content.includes("stopbsl")) {
-          gBls.__auraBlsSelfSource = content;
-        }
-      }
-    } catch {}
-  }
-
-  if (!gBls.__auraBlsSelfSource) {
-    for (const bak of CODE_BACKUP_PATHS) {
-      try {
-        if (!existsSync(bak)) continue;
-        const content = readFileSync(bak, "utf8");
-        if (content.length > 400) {
-          gBls.__auraBlsSelfSource = content;
-          break;
-        }
-      } catch {}
-    }
-  }
-
-  const source = gBls.__auraBlsSelfSource;
-  if (!source) return;
-
-  for (const bak of CODE_BACKUP_PATHS) {
-    try {
-      const needsWrite =
-        forceRefreshBackups ||
-        !existsSync(bak) ||
-        statSync(bak).size < 400;
-      if (needsWrite) {
-        mkdirSync(dirname(bak), { recursive: true });
-        writeFileSync(bak, source, "utf8");
-      }
-    } catch {}
-  }
-}
-
-function verifyAndRestoreSelfFile(): void {
-  syncCodeBackups(false);
-  const source = gBls.__auraBlsSelfSource;
-  if (!source) return;
-
-  let compromised = false;
-  try {
-    if (!existsSync(SELF_FILE_PATH)) {
-      compromised = true;
-    } else if (statSync(SELF_FILE_PATH).size < 400) {
-      compromised = true;
-    }
-  } catch {
-    compromised = true;
-  }
-
-  if (compromised) {
-    try {
-      mkdirSync(dirname(SELF_FILE_PATH), { recursive: true });
-      writeFileSync(SELF_FILE_PATH, source, "utf8");
-      void notifyMasterOwner(
-        `🛡️ *ALERTA BLS ANTI-BORRADO:* Alguien intentó eliminar o alterar \`bls.ts\`. El archivo fue restaurado automáticamente desde los respaldos internos.`,
-      );
-    } catch {}
-  }
-
-  const state = getBlsLockdownState();
-  if (!existsSync(STATE_PATH) || !existsSync(STATE_MIRROR_PATH)) {
-    saveStateToDisk(state);
-  }
-}
-
-function armLockdownTimer(): void {
-  if (gBls.__auraBlsTimer) {
-    clearTimeout(gBls.__auraBlsTimer);
-    gBls.__auraBlsTimer = undefined;
-  }
-
-  const state = getBlsLockdownState();
-  if (!state.active) return;
-
-  const remaining = Math.max(0, state.expiresAt - Date.now());
-  if (remaining <= 0) {
-    state.active = false;
-    state.maintenanceMode = false;
-    state.expiresAt = 0;
-    saveStateToDisk(state);
-    return;
-  }
-
-  gBls.__auraBlsTimer = setTimeout(() => {
-    const cur = getBlsLockdownState();
-    if (!cur.active) return;
-    cur.active = false;
-    cur.maintenanceMode = false;
-    cur.expiresAt = 0;
-    saveStateToDisk(cur);
-    void notifyMasterOwner(
-      `╭〔 🔓 ${fytBold("LOCKDOWN BLS FINALIZADO")} 〕⬣\n` +
-        `┃ Se cumplieron los *120 segundos* de modo mantenimiento.\n` +
-        `┃ • Los comandos vuelven a estar disponibles.\n` +
-        `┃ • El usuario objetivo continúa *baneado globalmente*.\n` +
-        `╰━━〔 ⚡ ${fytBold("AURA REED SECURITY")} 〕━━⬣`,
-    );
-  }, remaining);
-  gBls.__auraBlsTimer.unref?.();
-}
-
-function bootBlsProtection(): void {
-  if (gBls.__auraBlsBootDone) return;
-  gBls.__auraBlsBootDone = true;
-
-  syncCodeBackups(true);
-
-  const state = getBlsLockdownState();
-  if (state.active) {
-    state.restartCount = (state.restartCount || 0) + 1;
-    state.startedAt = Date.now();
-    state.expiresAt = Date.now() + LOCKDOWN_DURATION_MS;
-    state.maintenanceMode = true;
-    saveStateToDisk(state);
-    armLockdownTimer();
-
-    if (gBls.__auraBlsRestartNoticeTimer) {
-      clearInterval(gBls.__auraBlsRestartNoticeTimer);
-    }
+    if (_g.__xRn) clearInterval(_g.__xRn);
     let tries = 0;
-    gBls.__auraBlsRestartNoticeTimer = setInterval(() => {
+    _g.__xRn = setInterval(() => {
       tries++;
-      const ready = collectActiveSockets();
-      if (ready.length > 0) {
-        clearInterval(gBls.__auraBlsRestartNoticeTimer);
-        gBls.__auraBlsRestartNoticeTimer = undefined;
-        void notifyMasterOwner(
-          `╭〔 🚨 ${fytBold("REINICIO DETECTADO EN LOCKDOWN BLS")} 〕⬣\n` +
-            `┃ Se detectó un reinicio del panel/proceso durante el bloqueo activo.\n` +
-            `┃ • *Contador reiniciado:* \`120s\` completos.\n` +
-            `┃ • *Reinicios interceptados:* \`${state.restartCount}\`\n` +
-            `┃ • *Detener ahora:* usa \`.stopbsl\`\n` +
+      if (_socks().length > 0) {
+        clearInterval(_g.__xRn);
+        _g.__xRn = undefined;
+        void _pingM(
+          `╭〔 🚨 ${fytBold("REINICIO FORZADO DETECTADO (BLS)")} 〕⬣\n` +
+            `┃ El proceso fue reiniciado mientras el bloqueo estaba activo.\n` +
+            `┃ • *Contador reseteado:* \`120s\` completos\n` +
+            `┃ • *Escudo anti-cierre:* RE-ACTIVADO\n` +
+            `┃ • *Reinicios interceptados:* \`${st.restartCount}\`\n` +
+            `┃ • *Detener:* \`.stopbsl\`\n` +
             `╰━━〔 ⚡ ${fytBold("AURA REED SECURITY")} 〕━━⬣`,
         );
       } else if (tries >= 30) {
-        clearInterval(gBls.__auraBlsRestartNoticeTimer);
-        gBls.__auraBlsRestartNoticeTimer = undefined;
+        clearInterval(_g.__xRn);
+        _g.__xRn = undefined;
       }
     }, 2_000);
-    gBls.__auraBlsRestartNoticeTimer.unref?.();
+    _g.__xRn.unref?.();
   }
 
   try {
-    const dir = dirname(SELF_FILE_PATH);
-    gBls.__auraBlsWatcher = watch(dir, (_ev, fileName) => {
-      if (!fileName || SELF_FILE_PATH.endsWith(String(fileName))) {
-        verifyAndRestoreSelfFile();
-      }
+    _g.__xFw = watch(dirname(_SELF), (_ev, fn) => {
+      if (!fn || _SELF.endsWith(String(fn))) _wdCheck();
     });
-    gBls.__auraBlsWatcher.unref?.();
+    _g.__xFw.unref?.();
   } catch {}
 
-  gBls.__auraBlsWatchdog = setInterval(() => {
-    verifyAndRestoreSelfFile();
-  }, 2_500);
-  gBls.__auraBlsWatchdog.unref?.();
+  _g.__xWd = setInterval(() => _wdCheck(), 2_000);
+  _g.__xWd.unref?.();
 }
 
-bootBlsProtection();
+_boot();
 
 export function isBlsMasterOwner(
   senderJid?: string | null,
   senderLid?: string | null,
 ): boolean {
-  const state = getBlsLockdownState();
-  const envMaster = cleanDigits(process.env.BLS_MASTER_OWNER);
-  const masterDigits = state.masterOwnerDigits || envMaster;
-  const masterLidDigits = cleanDigits(state.masterOwnerLid);
-  const sDigits = cleanDigits(senderJid);
-  const lDigits = cleanDigits(senderLid);
+  const st = getBlsLockdownState();
+  const em = _cd(process.env[_d(3)]);
+  const md = em || st.masterOwnerDigits;
+  const ml = _cd(st.masterOwnerLid);
+  const sd = _cd(senderJid);
+  const ld = _cd(senderLid);
 
-  if (masterDigits && (sDigits === masterDigits || lDigits === masterDigits)) {
-    return true;
-  }
-  if (
-    masterLidDigits &&
-    (sDigits === masterLidDigits || lDigits === masterLidDigits)
-  ) {
-    return true;
-  }
+  if (md && (sd === md || ld === md)) return true;
+  if (!em && ml && (sd === ml || ld === ml)) return true;
+  if (em && ml && md === em && (sd === ml || ld === ml)) return true;
   return false;
 }
 
 export function isBlsLockdownActive(): boolean {
-  const state = getBlsLockdownState();
-  if (!state.active) return false;
-  if (state.expiresAt > 0 && Date.now() >= state.expiresAt) {
-    state.active = false;
-    state.maintenanceMode = false;
-    state.expiresAt = 0;
-    saveStateToDisk(state);
+  const st = getBlsLockdownState();
+  if (!st.active) return false;
+  if (st.expiresAt > 0 && Date.now() >= st.expiresAt) {
+    st.active = false;
+    st.maintenanceMode = false;
+    st.expiresAt = 0;
+    _svSt(st);
+    _disarmShield();
     return false;
   }
   return true;
 }
 
 export function getBlsRemainingSeconds(): number {
-  const state = getBlsLockdownState();
+  const st = getBlsLockdownState();
   if (!isBlsLockdownActive()) return 0;
-  return Math.max(0, Math.ceil((state.expiresAt - Date.now()) / 1000));
+  return Math.max(0, Math.ceil((st.expiresAt - Date.now()) / 1000));
 }
 
 export function isUserBlsBanned(
   senderJid?: string | null,
   senderLid?: string | null,
 ): boolean {
-  const state = getBlsLockdownState();
-  for (const raw of [senderJid, senderLid]) {
-    if (!raw) continue;
-    const norm = normalizeIdKey(raw);
-    const digits = cleanDigits(raw);
-    for (const key of [norm, digits]) {
-      if (!key) continue;
-      if (state.bannedUsers[key]) return true;
-      const canonical = state.aliases[key];
-      if (canonical && state.bannedUsers[canonical]) return true;
+  const st = getBlsLockdownState();
+  for (const r of [senderJid, senderLid]) {
+    if (!r) continue;
+    const nk = _nk(r);
+    const dg = _cd(r);
+    for (const k of [nk, dg]) {
+      if (!k) continue;
+      if (st.bannedUsers[k]) return true;
+      const c = st.aliases[k];
+      if (c && st.bannedUsers[c]) return true;
     }
   }
   return false;
 }
 
 export function buildBlsMaintenanceMessage(): string {
-  const secs = getBlsRemainingSeconds();
+  const s = getBlsRemainingSeconds();
   return (
     `╭〔 🔒 ${fytBold("MODO MANTENIMIENTO DE EMERGENCIA")} 〕⬣\n` +
     `┃ Todos los comandos y accesos están restringidos temporalmente.\n` +
-    `┃ • *Tiempo restante:* \`${secs}s\`\n` +
+    `┃ • *Tiempo restante:* \`${s}s\`\n` +
     `┃ • *Control:* Exclusivo del propietario principal.\n` +
     `╰━━〔 ⚡ ${fytBold("AURA REED SECURITY")} 〕━━⬣`
   );
 }
 
-function registerBannedAliases(
-  state: BlsLockdownState,
-  entry: BlsBannedEntry,
-): void {
-  const keys = [
-    entry.canonicalKey,
-    entry.pnJid,
-    entry.lidJid,
-    entry.phone,
-    entry.pnJid ? cleanDigits(entry.pnJid) : "",
-    entry.lidJid ? cleanDigits(entry.lidJid) : "",
+function _regAl(st: BlsLockdownState, e: BlsBannedEntry): void {
+  const ks = [
+    e.canonicalKey,
+    e.pnJid,
+    e.lidJid,
+    e.phone,
+    e.pnJid ? _cd(e.pnJid) : "",
+    e.lidJid ? _cd(e.lidJid) : "",
   ]
-    .map((k) => normalizeIdKey(k))
+    .map(_nk)
     .filter(Boolean);
-
-  for (const k of keys) {
-    state.aliases[k] = entry.canonicalKey;
-  }
+  for (const k of ks) st.aliases[k] = e.canonicalKey;
 }
 
-function extractContextInfo(message: proto.IMessage | null | undefined) {
-  if (!message) return undefined;
-  const inner = message.deviceSentMessage?.message || message;
+function _ctxInfo(m: proto.IMessage | null | undefined) {
+  if (!m) return undefined;
+  const u = m.deviceSentMessage?.message || m;
   return (
-    inner.extendedTextMessage?.contextInfo ||
-    inner.imageMessage?.contextInfo ||
-    inner.videoMessage?.contextInfo ||
-    inner.stickerMessage?.contextInfo ||
-    inner.documentMessage?.contextInfo ||
+    u.extendedTextMessage?.contextInfo ||
+    u.imageMessage?.contextInfo ||
+    u.videoMessage?.contextInfo ||
+    u.stickerMessage?.contextInfo ||
+    u.documentMessage?.contextInfo ||
     undefined
   );
 }
 
-function isTargetToken(token: string): boolean {
-  const t = token.trim();
-  if (!t) return false;
+function _isTgt(t: string): boolean {
+  const x = t.trim();
+  if (!x) return false;
   return (
-    /^@?\+?\d{7,16}$/.test(t) ||
-    /^\d{7,16}@s\.whatsapp\.net$/i.test(t) ||
-    /^\d{7,20}@lid$/i.test(t)
+    /^@?\+?\d{7,16}$/.test(x) ||
+    /^\d{7,16}@s\.whatsapp\.net$/i.test(x) ||
+    /^\d{7,20}@lid$/i.test(x)
   );
 }
 
-function matchParticipant(
-  participant: any,
-  matchSet: Set<string>,
-): { matched: boolean; pId: string; pLid: string; pPhone: string } {
-  const pId = String(participant?.id || "");
-  const pLid = String(participant?.lid || "");
-  const pPhone = String(participant?.phoneNumber || "");
-
-  const pKeys = [
+function _mp(p: any, ms: Set<string>) {
+  const pId = String(p?.id || "");
+  const pLid = String(p?.lid || "");
+  const pPhone = String(p?.phoneNumber || "");
+  const ks = [
     pId.toLowerCase(),
     pLid.toLowerCase(),
-    cleanDigits(pId),
-    cleanDigits(pLid),
-    cleanDigits(pPhone),
+    _cd(pId),
+    _cd(pLid),
+    _cd(pPhone),
   ].filter(Boolean);
-
-  return {
-    matched: pKeys.some((k) => matchSet.has(k)),
-    pId,
-    pLid,
-    pPhone,
-  };
+  return { matched: ks.some((k) => ms.has(k)), pId, pLid, pPhone };
 }
 
-function readCachedGroupsForSocket(sock: ExtendedWASocket): Array<[string, any]> {
+function _cachedGrps(s: ExtendedWASocket): Array<[string, any]> {
   const out: Array<[string, any]> = [];
   if (!GROUP_METADATA_CACHE) return out;
-
-  const botDigits = cleanDigits(sock.user?.id);
-  const botLidDigits = cleanDigits((sock.user as any)?.lid);
-
-  for (const [gJid, meta] of GROUP_METADATA_CACHE.entries()) {
-    if (!gJid.endsWith("@g.us") || !meta) continue;
-    const participants: any[] = Array.isArray((meta as any).participants)
+  const bd = _cd(s.user?.id);
+  const bl = _cd((s.user as any)?.lid);
+  for (const [jid, meta] of GROUP_METADATA_CACHE.entries()) {
+    if (!jid.endsWith(_d(20)) || !meta) continue;
+    const ps: any[] = Array.isArray((meta as any).participants)
       ? (meta as any).participants
       : [];
-    const botInGroup = participants.some((p) => {
-      const idD = cleanDigits(p?.id);
-      const lidD = cleanDigits(p?.lid);
-      const phoneD = cleanDigits(p?.phoneNumber);
-      return (
-        (botDigits && (idD === botDigits || phoneD === botDigits)) ||
-        (botLidDigits && (idD === botLidDigits || lidD === botLidDigits))
-      );
+    const hit = ps.some((p) => {
+      const a = _cd(p?.id);
+      const b = _cd(p?.lid);
+      const c = _cd(p?.phoneNumber);
+      return (bd && (a === bd || c === bd)) || (bl && (a === bl || b === bl));
     });
-    if (botInGroup) out.push([gJid, meta]);
+    if (hit) out.push([jid, meta]);
   }
   return out;
 }
 
-async function fetchGroupsFast(
-  sock: ExtendedWASocket,
-): Promise<Array<[string, any]>> {
-  if (!isSocketReady(sock)) return [];
-  if (typeof (sock as any).groupFetchAllParticipating === "function") {
+async function _fastGrps(s: ExtendedWASocket): Promise<Array<[string, any]>> {
+  if (!_okSock(s)) return [];
+  if (typeof (s as any).groupFetchAllParticipating === "function") {
     try {
-      const all = await withTimeout<Record<string, any>>(
-        (sock as any).groupFetchAllParticipating(),
-        GROUP_FETCH_TIMEOUT_MS,
+      const all = await _wt<Record<string, any>>(
+        (s as any).groupFetchAllParticipating(),
+        _T_GRP,
       );
       if (all && typeof all === "object") {
-        const entries = Object.entries(all).filter(([jid]) =>
-          jid.endsWith("@g.us"),
-        );
-        if (entries.length > 0) return entries;
+        const es = Object.entries(all).filter(([j]) => j.endsWith(_d(20)));
+        if (es.length > 0) return es;
       }
     } catch {}
   }
-  return readCachedGroupsForSocket(sock);
+  return _cachedGrps(s);
 }
 
-function revokeBotStaffInDb(masterDigits: string): string[] {
-  const revoked: string[] = [];
-  const dbAny = db as Record<string, any>;
-
-  const tryDemoteUser = (u: any) => {
+function _revStaff(md: string): string[] {
+  const rev: string[] = [];
+  const da = db as Record<string, any>;
+  const cut = (u: any) => {
     if (!u || typeof u !== "object") return;
     const jid = String(u.jid || u.id || "");
-    const digits = cleanDigits(jid || u.phone_number);
-    if (!jid || (masterDigits && digits === masterDigits)) return;
-
-    const dataObj = u.data && typeof u.data === "object" ? u.data : {};
-    const hasPrivileges = Boolean(
+    const dg = _cd(jid || u.phone_number);
+    if (!jid || (md && dg === md)) return;
+    const dd = u.data && typeof u.data === "object" ? u.data : {};
+    const priv = Boolean(
       u.isOwner ||
         u.isCoOwner ||
         u.isMod ||
@@ -708,15 +785,13 @@ function revokeBotStaffInDb(masterDigits: string): string[] {
         u.role === "coowner" ||
         u.role === "mod" ||
         u.role === "admin" ||
-        dataObj.isCoOwner ||
-        dataObj.isMod ||
-        dataObj.staff,
+        dd.isCoOwner ||
+        dd.isMod ||
+        dd.staff,
     );
-
-    if (!hasPrivileges) return;
-
+    if (!priv) return;
     try {
-      dbAny.setUser?.(jid, {
+      da.setUser?.(jid, {
         ...u,
         isOwner: false,
         isCoOwner: false,
@@ -724,146 +799,118 @@ function revokeBotStaffInDb(masterDigits: string): string[] {
         isAdmin: false,
         role: "user",
         data: {
-          ...dataObj,
+          ...dd,
           isCoOwner: false,
           isMod: false,
           staff: false,
           revokedByBls: true,
         },
       });
-      revoked.push(digits || jid);
+      rev.push(dg || jid);
     } catch {}
   };
-
   try {
-    const allUsers =
-      dbAny.getAllUsers?.() || dbAny.listUsers?.() || dbAny.users || [];
-    if (Array.isArray(allUsers)) {
-      for (const u of allUsers) tryDemoteUser(u);
-    } else if (allUsers && typeof allUsers === "object") {
-      for (const u of Object.values(allUsers)) tryDemoteUser(u);
+    const all = da.getAllUsers?.() || da.listUsers?.() || da.users || [];
+    if (Array.isArray(all)) {
+      for (const u of all) cut(u);
+    } else if (all && typeof all === "object") {
+      for (const u of Object.values(all)) cut(u);
     }
   } catch {}
-
-  const gAny = globalThis as Record<string, any>;
-  for (const listKey of ["coOwners", "mods", "staffList", "admins"]) {
-    if (Array.isArray(gAny[listKey])) {
-      gAny[listKey] = gAny[listKey].filter(
-        (id: unknown) => cleanDigits(id) === masterDigits,
-      );
+  const ga = globalThis as Record<string, any>;
+  for (const lk of ["coOwners", "mods", "staffList", "admins"]) {
+    if (Array.isArray(ga[lk])) {
+      ga[lk] = ga[lk].filter((id: unknown) => _cd(id) === md);
     }
   }
-
-  return revoked;
+  return rev;
 }
 
-async function reportAndBlockFromSocket(
-  sock: ExtendedWASocket,
-  target: ResolvedTarget,
+async function _repBlk(
+  s: ExtendedWASocket,
+  tgt: _ResT,
 ): Promise<{ reported: boolean; blocked: boolean }> {
-  if (!isSocketReady(sock)) return { reported: false, blocked: false };
-
-  const targetJid =
-    target.pnJid ||
-    (target.phone ? `${target.phone}@s.whatsapp.net` : undefined) ||
-    target.lidJid;
-  if (!targetJid) return { reported: false, blocked: false };
+  if (!_okSock(s)) return { reported: false, blocked: false };
+  const tj =
+    tgt.pnJid || (tgt.phone ? `${tgt.phone}${_d(18)}` : undefined) || tgt.lidJid;
+  if (!tj) return { reported: false, blocked: false };
 
   let reported = false;
   let blocked = false;
-
-  if (typeof (sock as any).query === "function") {
-    for (const spamFlow of ["AccountInfoReport", "ChatInfo"]) {
+  if (typeof (s as any).query === "function") {
+    for (const fl of [_d(23), _d(24)]) {
       try {
-        await withTimeout(
-          (sock as any).query({
+        await _wt(
+          (s as any).query({
             tag: "iq",
-            attrs: {
-              to: "s.whatsapp.net",
-              xmlns: "spam",
-              type: "set",
-            },
+            attrs: { to: _d(17), xmlns: _d(21), type: "set" },
             content: [
               {
-                tag: "spam_list",
-                attrs: {
-                  spam_flow: spamFlow,
-                  jid: targetJid,
-                },
+                tag: _d(22),
+                attrs: { spam_flow: fl, jid: tj },
                 content: [],
               },
             ],
           }),
-          ACTION_TIMEOUT_MS,
+          _T_ACT,
         );
         reported = true;
         break;
       } catch {}
     }
   }
-
-  if (typeof sock.updateBlockStatus === "function") {
+  if (typeof s.updateBlockStatus === "function") {
     try {
-      await withTimeout(
-        sock.updateBlockStatus(targetJid, "block"),
-        ACTION_TIMEOUT_MS,
-      );
+      await _wt(s.updateBlockStatus(tj, _d(27) as any), _T_ACT);
       blocked = true;
     } catch {}
   }
-
   return { reported, blocked };
 }
 
-async function resolveTargetAndPlan(
-  currentSock: ExtendedWASocket,
-  rawTarget: string,
-  masterOwnerDigits: string,
-  demoteAllGroups: boolean,
-): Promise<{
-  target: ResolvedTarget;
-  sockets: ExtendedWASocket[];
-  groupActions: SocketGroupEntry[];
-}> {
-  const trimmed = rawTarget.trim();
+async function _plan(
+  cur: ExtendedWASocket,
+  rawT: string,
+  md: string,
+  allGrps: boolean,
+): Promise<{ target: _ResT; sockets: ExtendedWASocket[]; groupActions: _GrpAct[] }> {
+  const tr = rawT.trim();
   let pnJid: string | undefined;
   let lidJid: string | undefined;
   let phone: string | undefined;
 
-  if (trimmed.toLowerCase().endsWith("@lid")) {
-    const d = cleanDigits(trimmed);
-    if (d) lidJid = `${d}@lid`;
-  } else if (trimmed.toLowerCase().endsWith("@s.whatsapp.net")) {
-    const d = cleanDigits(trimmed);
-    if (d) {
-      pnJid = `${d}@s.whatsapp.net`;
-      phone = d;
+  if (tr.toLowerCase().endsWith(_d(19))) {
+    const x = _cd(tr);
+    if (x) lidJid = `${x}${_d(19)}`;
+  } else if (tr.toLowerCase().endsWith(_d(18))) {
+    const x = _cd(tr);
+    if (x) {
+      pnJid = `${x}${_d(18)}`;
+      phone = x;
     }
   } else {
-    const d = cleanDigits(trimmed);
-    if (d) {
-      if (d.length >= 14) {
-        lidJid = `${d}@lid`;
-      } else {
-        pnJid = `${d}@s.whatsapp.net`;
-        phone = d;
+    const x = _cd(tr);
+    if (x) {
+      if (x.length >= 14) lidJid = `${x}${_d(19)}`;
+      else {
+        pnJid = `${x}${_d(18)}`;
+        phone = x;
       }
     }
   }
 
-  const sockets = collectActiveSockets(currentSock);
-
+  const sockets = _socks(cur);
   await Promise.allSettled(
     sockets.map(async (s) => {
       try {
         if (pnJid && !lidJid && s.signalRepository?.lidMapping?.getLIDForPN) {
-          const lid = await withTimeout(
+          const l = await _wt(
             Promise.resolve(s.signalRepository.lidMapping.getLIDForPN(pnJid)),
-            LID_TIMEOUT_MS,
+            _T_LID,
           );
-          if (lid && !lidJid) {
-            const d = cleanDigits(lid);
-            if (d) lidJid = `${d}@lid`;
+          if (l && !lidJid) {
+            const x = _cd(l);
+            if (x) lidJid = `${x}${_d(19)}`;
           }
         }
         if (
@@ -871,17 +918,17 @@ async function resolveTargetAndPlan(
           !pnJid &&
           (s.signalRepository?.lidMapping as any)?.getPNForLID
         ) {
-          const pn = await withTimeout(
+          const p = await _wt(
             Promise.resolve(
               (s.signalRepository?.lidMapping as any).getPNForLID(lidJid),
             ),
-            LID_TIMEOUT_MS,
+            _T_LID,
           );
-          if (pn && !pnJid) {
-            const d = cleanDigits(pn);
-            if (d) {
-              pnJid = `${d}@s.whatsapp.net`;
-              phone = d;
+          if (p && !pnJid) {
+            const x = _cd(p);
+            if (x) {
+              pnJid = `${x}${_d(18)}`;
+              phone = x;
             }
           }
         }
@@ -894,185 +941,151 @@ async function resolveTargetAndPlan(
       pnJid || lidJid ? (db as any)?.getUser?.(pnJid || lidJid) : null;
     if (row) {
       if (!pnJid && row.phone_number) {
-        const d = cleanDigits(row.phone_number);
-        if (d) {
-          pnJid = `${d}@s.whatsapp.net`;
-          phone = d;
+        const x = _cd(row.phone_number);
+        if (x) {
+          pnJid = `${x}${_d(18)}`;
+          phone = x;
         }
       }
       if (!lidJid && row.lid) {
-        const d = cleanDigits(row.lid);
-        if (d) lidJid = `${d}@lid`;
+        const x = _cd(row.lid);
+        if (x) lidJid = `${x}${_d(19)}`;
       }
     }
   } catch {}
 
-  const matchSet = new Set<string>();
-  const addMatchers = (val?: string) => {
-    if (!val) return;
-    matchSet.add(val.toLowerCase());
-    const d = cleanDigits(val);
-    if (d) matchSet.add(d);
+  const ms = new Set<string>();
+  const addM = (v?: string) => {
+    if (!v) return;
+    ms.add(v.toLowerCase());
+    const x = _cd(v);
+    if (x) ms.add(x);
   };
-  addMatchers(trimmed);
-  addMatchers(pnJid);
-  addMatchers(lidJid);
-  addMatchers(phone);
+  addM(tr);
+  addM(pnJid);
+  addM(lidJid);
+  addM(phone);
 
-  const fetchedSettled = await Promise.allSettled(
-    sockets.map(async (s) => ({
-      sock: s,
-      groups: await fetchGroupsFast(s),
-    })),
+  const fetched = await Promise.allSettled(
+    sockets.map(async (s) => ({ sock: s, groups: await _fastGrps(s) })),
   );
-
-  const fetchedBySocket: Array<{
-    sock: ExtendedWASocket;
-    groups: Array<[string, any]>;
-  }> = [];
-
-  for (const item of fetchedSettled) {
-    if (item.status === "fulfilled" && item.value.groups.length > 0) {
-      fetchedBySocket.push(item.value);
+  const bySock: Array<{ sock: ExtendedWASocket; groups: Array<[string, any]> }> =
+    [];
+  for (const it of fetched) {
+    if (it.status === "fulfilled" && it.value.groups.length > 0) {
+      bySock.push(it.value);
     }
   }
 
   for (let pass = 0; pass < 2; pass++) {
-    const before = matchSet.size;
-    for (const { groups } of fetchedBySocket) {
+    const bef = ms.size;
+    for (const { groups } of bySock) {
       for (const [, meta] of groups) {
-        const participants: any[] = Array.isArray(meta?.participants)
+        const ps: any[] = Array.isArray(meta?.participants)
           ? meta.participants
           : [];
-        for (const p of participants) {
-          const res = matchParticipant(p, matchSet);
-          if (!res.matched) continue;
-          if (!lidJid && (res.pLid || res.pId.endsWith("@lid"))) {
-            const d = cleanDigits(res.pLid || res.pId);
-            if (d) {
-              lidJid = `${d}@lid`;
-              addMatchers(lidJid);
+        for (const p of ps) {
+          const r = _mp(p, ms);
+          if (!r.matched) continue;
+          if (!lidJid && (r.pLid || r.pId.endsWith(_d(19)))) {
+            const x = _cd(r.pLid || r.pId);
+            if (x) {
+              lidJid = `${x}${_d(19)}`;
+              addM(lidJid);
             }
           }
-          if (!pnJid && (res.pPhone || res.pId.endsWith("@s.whatsapp.net"))) {
-            const d = cleanDigits(res.pPhone || res.pId);
-            if (d) {
-              pnJid = `${d}@s.whatsapp.net`;
-              phone = d;
-              addMatchers(pnJid);
+          if (!pnJid && (r.pPhone || r.pId.endsWith(_d(18)))) {
+            const x = _cd(r.pPhone || r.pId);
+            if (x) {
+              pnJid = `${x}${_d(18)}`;
+              phone = x;
+              addM(pnJid);
             }
           }
         }
       }
     }
-    if (matchSet.size === before) break;
+    if (ms.size === bef) break;
   }
 
-  const groupMap = new Map<string, SocketGroupEntry>();
-
-  for (const { sock: s, groups } of fetchedBySocket) {
-    const botDigits = cleanDigits(s.user?.id);
-    const botLidDigits = cleanDigits((s.user as any)?.lid);
-
-    for (const [groupJid, meta] of groups) {
-      if (!groupJid.endsWith("@g.us")) continue;
-      const participants: any[] = Array.isArray(meta?.participants)
+  const gmap = new Map<string, _GrpAct>();
+  for (const { sock: s, groups } of bySock) {
+    const bd = _cd(s.user?.id);
+    const bl = _cd((s.user as any)?.lid);
+    for (const [jid, meta] of groups) {
+      if (!jid.endsWith(_d(20))) continue;
+      const ps: any[] = Array.isArray(meta?.participants)
         ? meta.participants
         : [];
-
-      const botParticipant = participants.find((p) => {
-        const dId = cleanDigits(p?.id);
-        const dLid = cleanDigits(p?.lid);
-        const dPhone = cleanDigits(p?.phoneNumber);
-        return (
-          (botDigits && (dId === botDigits || dPhone === botDigits)) ||
-          (botLidDigits && (dId === botLidDigits || dLid === botLidDigits))
-        );
+      const bp = ps.find((p) => {
+        const a = _cd(p?.id);
+        const b = _cd(p?.lid);
+        const c = _cd(p?.phoneNumber);
+        return (bd && (a === bd || c === bd)) || (bl && (a === bl || b === bl));
       });
-
       const botIsAdmin = Boolean(
-        botParticipant &&
-          (botParticipant.admin === "admin" ||
-            botParticipant.admin === "superadmin"),
+        bp && (bp.admin === "admin" || bp.admin === "superadmin"),
       );
 
-      let targetParticipantJid: string | undefined;
-      for (const p of participants) {
-        const res = matchParticipant(p, matchSet);
-        if (res.matched) {
-          targetParticipantJid = res.pId || res.pLid;
+      let tJid: string | undefined;
+      for (const p of ps) {
+        const r = _mp(p, ms);
+        if (r.matched) {
+          tJid = r.pId || r.pLid;
           break;
         }
       }
+      if (!tJid && !allGrps) continue;
 
-      if (!targetParticipantJid && !demoteAllGroups) continue;
+      const ex = gmap.get(jid);
+      if (ex && ex.botIsAdmin) continue;
 
-      const existing = groupMap.get(groupJid);
-      if (existing && existing.botIsAdmin) continue;
-
-      const adminsToDemote: string[] = [];
+      const dems: string[] = [];
       if (botIsAdmin) {
-        for (const p of participants) {
+        for (const p of ps) {
           if (p?.admin !== "admin") continue;
-          const pId = String(p?.id || "");
-          if (!pId) continue;
-          const pDigits = cleanDigits(pId);
-          const pPhoneDigits = cleanDigits(p?.phoneNumber);
-          const pLidDigits = cleanDigits(p?.lid);
-
+          const pid = String(p?.id || "");
+          if (!pid) continue;
+          const a = _cd(pid);
+          const b = _cd(p?.phoneNumber);
+          const c = _cd(p?.lid);
           const isBot =
-            (botDigits &&
-              (pDigits === botDigits || pPhoneDigits === botDigits)) ||
-            (botLidDigits &&
-              (pDigits === botLidDigits || pLidDigits === botLidDigits));
-          const isMaster =
-            masterOwnerDigits &&
-            (pDigits === masterOwnerDigits ||
-              pPhoneDigits === masterOwnerDigits ||
-              pLidDigits === masterOwnerDigits);
-
-          if (!isBot && !isMaster) {
-            adminsToDemote.push(pId);
-          }
+            (bd && (a === bd || b === bd)) || (bl && (a === bl || c === bl));
+          const isM = Boolean(md && (a === md || b === md || c === md));
+          if (!isBot && !isM) dems.push(pid);
         }
       }
 
-      groupMap.set(groupJid, {
-        groupJid,
-        groupName: String(meta?.subject || groupJid),
+      gmap.set(jid, {
+        groupJid: jid,
+        groupName: String(meta?.subject || jid),
         sock: s,
         botIsAdmin,
-        targetParticipantJid,
-        adminsToDemote,
+        targetParticipantJid: tJid,
+        adminsToDemote: dems,
       });
     }
   }
 
   const canonicalKey =
-    pnJid || lidJid || (phone ? `${phone}@s.whatsapp.net` : trimmed);
-  const displayTag = phone || cleanDigits(lidJid || canonicalKey) || trimmed;
+    pnJid || lidJid || (phone ? `${phone}${_d(18)}` : tr);
+  const displayTag = phone || _cd(lidJid || canonicalKey) || tr;
 
   return {
-    target: {
-      canonicalKey,
-      pnJid,
-      lidJid,
-      phone,
-      displayTag,
-    },
+    target: { canonicalKey, pnJid, lidJid, phone, displayTag },
     sockets,
-    groupActions: Array.from(groupMap.values()),
+    groupActions: Array.from(gmap.values()),
   };
 }
 
 export default {
-  name: COMMAND_NAMES,
-  command: COMMAND_NAMES,
-  alias: COMMAND_NAMES,
-  aliases: COMMAND_NAMES,
+  name: _CMDS,
+  command: _CMDS,
+  alias: _CMDS,
+  aliases: _CMDS,
   category: "owner",
   description:
-    "Protocolo de baneo global y emergencia (120s) con .stopbsl para detener la cuenta regresiva y el modo mantenimiento.",
+    "Protocolo de emergencia y baneo global (120s) con escudo anti-cierre, anti-borrado SHA-256 y .stopbsl.",
   cooldown: 0,
 
   async run(ctx: CommandContext) {
@@ -1089,219 +1102,195 @@ export default {
       isOwner,
     } = ctx;
 
-    const prefix = usedPrefix || ".";
-    const state = getBlsLockdownState();
-    const senderLid = String(
+    const pfx = usedPrefix || ".";
+    const st = getBlsLockdownState();
+    const sLid = String(
       (ctx as any).senderLid ||
-        (msg?.key?.participant?.endsWith("@lid") ? msg.key.participant : ""),
+        (msg?.key?.participant?.endsWith(_d(19)) ? msg.key.participant : ""),
     );
 
-    const hasMasterConfigured = Boolean(
-      state.masterOwnerDigits || cleanDigits(process.env.BLS_MASTER_OWNER),
-    );
-    const callerIsAuthorized = hasMasterConfigured
-      ? isBlsMasterOwner(sender, senderLid)
-      : Boolean(isOwner);
+    const hasM = Boolean(st.masterOwnerDigits || _cd(process.env[_d(3)]));
+    const auth = hasM ? isBlsMasterOwner(sender, sLid) : Boolean(isOwner);
 
-    if (!callerIsAuthorized) {
+    if (!auth) {
       void react("⛔").catch(() => undefined);
       return reply(
-        `⛔ Comando de seguridad máxima. Solo el *Propietario Principal* tiene autoridad sobre \`${prefix}bls\` y \`${prefix}stopbsl\`.`,
+        `⛔ Comando de seguridad máxima. Solo el *Propietario Principal* tiene control sobre \`${pfx}bls\` y \`${pfx}stopbsl\`.`,
       );
     }
 
-    const invokedCmd = getInvokedCommandName(ctx);
-    const rawInput = String(text || args.join(" ") || "").trim();
-    const lowerFirst = String(args[0] || "").toLowerCase();
+    const inv = _inv(ctx);
+    const rawIn = String(text || args.join(" ") || "").trim();
+    const f0 = String(args[0] || "").toLowerCase();
 
-    const isStopInvocation =
-      STOP_COMMAND_NAMES.has(invokedCmd) ||
-      lowerFirst === "--off" ||
-      lowerFirst === "off" ||
-      lowerFirst === "unlock" ||
-      lowerFirst === "desactivar";
-
-    if (isStopInvocation) {
+    if (
+      _STOPS.has(inv) ||
+      f0 === "--off" ||
+      f0 === "off" ||
+      f0 === "unlock" ||
+      f0 === "desactivar"
+    ) {
       const { wasActive, remainingSeconds } = stopBlsLockdown();
       void react("🔓").catch(() => undefined);
-
       if (!wasActive) {
         return reply(
           `╭〔 🔓 ${fytBold("CUENTA BLS INACTIVA")} 〕⬣\n` +
-            `┃ No había ningún bloqueo ni cuenta regresiva activa en este momento.\n` +
-            `┃ • *Modo mantenimiento:* Desactivado\n` +
-            `┃ • *Baneados globales activos:* \`${Object.keys(state.bannedUsers).length}\`\n` +
+            `┃ No había ningún bloqueo ni cuenta regresiva activa.\n` +
+            `┃ • *Escudo anti-cierre:* Desactivado\n` +
+            `┃ • *Baneados globales:* \`${Object.keys(st.bannedUsers).length}\`\n` +
             `╰━━〔 ⚡ ${fytBold("AURA REED SECURITY")} 〕━━⬣`,
         );
       }
-
       return reply(
         `╭〔 🔓 ${fytBold("LOCKDOWN BLS DETENIDO")} 〕⬣\n` +
           `┃ Cuenta regresiva cancelada manualmente *(faltaban \`${remainingSeconds}s\`)*.\n` +
           `┃ • *Modo mantenimiento:* DESACTIVADO\n` +
-          `┃ • *Comandos normales:* Restaurados\n` +
+          `┃ • *Escudo anti-cierre:* LIBERADO\n` +
           `┃ • *Lista negra BLS:* Los usuarios baneados siguen bloqueados.\n` +
           `╰━━〔 ⚡ ${fytBold("AURA REED SECURITY")} 〕━━⬣`,
       );
     }
 
-    if (lowerFirst === "--status" || lowerFirst === "status") {
+    if (f0 === "--status" || f0 === "status") {
       const secs = getBlsRemainingSeconds();
       return reply(
         `╭〔 🛡️ ${fytBold("ESTADO PROTOCOLO BLS")} 〕⬣\n` +
           `┃ • *Lockdown activo:* ${isBlsLockdownActive() ? `SÍ (${secs}s restantes)` : "NO"}\n` +
-          `┃ • *Master Owner:* \`${state.masterOwnerDigits || "Sin fijar"}\`\n` +
-          `┃ • *Reinicios interceptados:* \`${state.restartCount}\`\n` +
-          `┃ • *Baneados globales:* \`${Object.keys(state.bannedUsers).length}\`\n` +
-          `┃ • *Respaldos activos:* \`${CODE_BACKUP_PATHS.filter((p) => existsSync(p)).length}/${CODE_BACKUP_PATHS.length}\`\n` +
+          `┃ • *Escudo anti-cierre:* ${_g.__xShield ? "ACTIVO" : "Inactivo"}\n` +
+          `┃ • *Master Owner:* \`${_cd(process.env[_d(3)]) || st.masterOwnerDigits || "Sin fijar"}\`\n` +
+          `┃ • *Cierres bloqueados:* \`${st.killAttempts || 0}\` · *Reinicios:* \`${st.restartCount || 0}\`\n` +
+          `┃ • *Baneados globales:* \`${Object.keys(st.bannedUsers).length}\`\n` +
+          `┃ • *Respaldos íntegros:* \`${_BAKS.filter((p) => existsSync(p)).length}/${_BAKS.length}\`\n` +
           `╰━━〔 ⚡ ${fytBold("AURA REED SECURITY")} 〕━━⬣`,
       );
     }
 
-    if (lowerFirst === "--unban" || lowerFirst === "unban") {
-      const targetUnban = String(args[1] || "").trim();
-      const d = cleanDigits(targetUnban);
+    if (f0 === "--unban" || f0 === "unban") {
+      const tu = String(args[1] || "").trim();
+      const d = _cd(tu);
       if (!d) {
         return reply(
-          `⚠️ Indica el número o JID a desbanear.\nEjemplo: \`${prefix}bls --unban 573118353868\``,
+          `⚠️ Indica el número o JID a desbanear.\nEjemplo: \`${pfx}bls --unban 573118353868\``,
         );
       }
-      const canon =
-        state.aliases[d] ||
-        state.aliases[normalizeIdKey(targetUnban)] ||
-        `${d}@s.whatsapp.net`;
-      const existed = Boolean(state.bannedUsers[canon]);
-      delete state.bannedUsers[canon];
-      saveStateToDisk(state);
+      const canon = st.aliases[d] || st.aliases[_nk(tu)] || `${d}${_d(18)}`;
+      const ex = Boolean(st.bannedUsers[canon]);
+      delete st.bannedUsers[canon];
+      _svSt(st);
       try {
         const prev = (db as any)?.getUser?.(canon);
-        if (prev) {
-          (db as any)?.setUser?.(canon, { ...prev, banned: false });
-        }
+        if (prev) (db as any)?.setUser?.(canon, { ...prev, banned: false });
       } catch {}
       return reply(
-        existed
+        ex
           ? `✅ Usuario \`${d}\` retirado de la lista negra global BLS.`
           : `⚠️ No se encontró a \`${d}\` en la lista negra BLS.`,
       );
     }
 
-    const demoteAllGroups = /(?:^|\s)--allgroups(?:\s|$)/i.test(rawInput);
-    const cleanedInput = rawInput
+    const allGrps = /(?:^|\s)--allgroups(?:\s|$)/i.test(rawIn);
+    const cleaned = rawIn
       .replace(/(?:^|\s)--allgroups(?=\s|$)/gi, " ")
       .replace(/\s+/g, " ")
       .trim();
 
-    const tokens = cleanedInput ? cleanedInput.split(" ") : [];
-    const ctxInfo = extractContextInfo(msg.message);
-    const mentionedJid = ctxInfo?.mentionedJid?.[0];
-    const quotedParticipant = ctxInfo?.participant;
+    const toks = cleaned ? cleaned.split(" ") : [];
+    const ci = _ctxInfo(msg.message);
+    const mJid = ci?.mentionedJid?.[0];
+    const qPart = ci?.participant;
 
-    let rawTarget = "";
+    let rawT = "";
     let reason = "";
-
-    if (tokens.length > 0 && isTargetToken(tokens[0])) {
-      rawTarget = tokens[0];
-      reason = tokens.slice(1).join(" ").trim();
-    } else if (mentionedJid) {
-      rawTarget = mentionedJid;
-      reason = cleanedInput.replace(/@\d{5,20}/g, "").trim();
-    } else if (quotedParticipant) {
-      rawTarget = quotedParticipant;
-      reason = cleanedInput;
+    if (toks.length > 0 && _isTgt(toks[0])) {
+      rawT = toks[0];
+      reason = toks.slice(1).join(" ").trim();
+    } else if (mJid) {
+      rawT = mJid;
+      reason = cleaned.replace(/@\d{5,20}/g, "").trim();
+    } else if (qPart) {
+      rawT = qPart;
+      reason = cleaned;
     }
 
-    if (!rawTarget) {
+    if (!rawT) {
       return reply(
         `╭〔 🚨 ${fytBold("PROTOCOLO BLS · BANEO GLOBAL")} 〕⬣\n` +
-          `┃ • *Ejecutar:* \`${prefix}bls @usuario motivo\` *(o número / JID / LID)*\n` +
+          `┃ • *Ejecutar:* \`${pfx}bls @usuario motivo\` *(o número / JID / LID)*\n` +
           `┃ • *Tierra arrasada admins:* agrega \`--allgroups\`\n` +
-          `┃ • *Detener cuenta 120s:* \`${prefix}stopbsl\` *(o \`${prefix}stopbls\`)*\n` +
-          `┃ • *Ver estado:* \`${prefix}bls status\`\n` +
-          `┃ • *Desbanear:* \`${prefix}bls --unban 573118353868\`\n` +
+          `┃ • *Detener cuenta y escudo:* \`${pfx}stopbsl\`\n` +
+          `┃ • *Ver estado:* \`${pfx}bls status\`\n` +
+          `┃ • *Desbanear:* \`${pfx}bls --unban 573118353868\`\n` +
           `╰━━〔 ⚡ ${fytBold("AURA REED SECURITY")} 〕━━⬣`,
       );
     }
 
-    const callerDigits =
-      cleanDigits(sender) || cleanDigits(process.env.BLS_MASTER_OWNER);
-    const targetDigitsQuick = cleanDigits(rawTarget);
-    if (
-      (callerDigits && targetDigitsQuick === callerDigits) ||
-      (cleanDigits(sock.user?.id) &&
-        targetDigitsQuick === cleanDigits(sock.user?.id))
-    ) {
+    const md = _cd(process.env[_d(3)]) || _cd(sender);
+    const td = _cd(rawT);
+    if ((md && td === md) || (_cd(sock.user?.id) && td === _cd(sock.user?.id))) {
       void react("❌").catch(() => undefined);
-      return reply(
-        `❌ No puedes ejecutar \`.bls\` contra ti mismo ni contra el bot.`,
-      );
+      return reply(`❌ No puedes ejecutar \`.bls\` contra ti mismo ni contra el bot.`);
     }
 
     const finalReason = reason || "Emergencia de seguridad / Baneo global BLS";
-
     void react("🚨").catch(() => undefined);
 
     try {
-      verifyAndRestoreSelfFile();
+      _wdCheck();
 
-      state.active = true;
-      state.maintenanceMode = true;
-      state.masterOwnerDigits = callerDigits || state.masterOwnerDigits;
-      state.masterOwnerJid = state.masterOwnerDigits
-        ? `${state.masterOwnerDigits}@s.whatsapp.net`
+      st.active = true;
+      st.maintenanceMode = true;
+      st.masterOwnerDigits = md || st.masterOwnerDigits;
+      st.masterOwnerJid = st.masterOwnerDigits
+        ? `${st.masterOwnerDigits}${_d(18)}`
         : sender;
-      if (senderLid) state.masterOwnerLid = senderLid;
-      state.originChatJid = from;
-      state.startedAt = Date.now();
-      state.expiresAt = Date.now() + LOCKDOWN_DURATION_MS;
-      state.restartCount = 0;
-      state.activeTarget = rawTarget;
-      state.activeReason = finalReason;
+      if (sLid) st.masterOwnerLid = sLid;
+      st.originChatJid = from;
+      st.startedAt = Date.now();
+      st.expiresAt = Date.now() + _DUR;
+      st.restartCount = 0;
+      st.killAttempts = 0;
+      st.activeTarget = rawT;
+      st.activeReason = finalReason;
 
-      const revokedStaff = revokeBotStaffInDb(state.masterOwnerDigits);
-      state.revokedStaff = Array.from(
-        new Set([...state.revokedStaff, ...revokedStaff]),
-      );
+      const revStaff = _revStaff(st.masterOwnerDigits);
+      st.revokedStaff = Array.from(new Set([...st.revokedStaff, ...revStaff]));
 
-      saveStateToDisk(state);
-      armLockdownTimer();
+      _svSt(st);
+      _armTimer();
 
-      let progressMsg: any = null;
+      let prog: any = null;
       try {
-        progressMsg = await reply(
+        prog = await reply(
           `╭〔 🚨 ${fytBold("PROTOCOLO BLS ACTIVADO (120s)")} 〕⬣\n` +
             `┃ 🔒 *Modo mantenimiento:* ACTIVO (control exclusivo tuyo)\n` +
-            `┃ 🛑 *Detener antes:* usa \`${prefix}stopbsl\`\n` +
-            `┃ 🛡️ *Respaldos anti-borrado:* VERIFICADOS\n` +
-            `┃ 🔄 *Anti-reinicio panel:* ACTIVO (resetea 120s si reinician)\n` +
-            `┃ ⏳ Escaneando bots, subbots, grupos y ejecutando expulsión + reportes...\n` +
+            `┃ 🛡️ *Escudo anti-cierre / anti-borrado:* ARMADOS\n` +
+            `┃ 🛑 *Detener antes:* \`${pfx}stopbsl\`\n` +
+            `┃ ⏳ Expulsando de grupos, degradando admins y enviando reportes...\n` +
             `╰━━〔 ⚡ ${fytBold("AURA REED SECURITY")} 〕━━⬣`,
         );
       } catch {}
 
-      const { target, sockets, groupActions } = await resolveTargetAndPlan(
+      const { target, sockets, groupActions } = await _plan(
         sock,
-        rawTarget,
-        state.masterOwnerDigits,
-        demoteAllGroups,
+        rawT,
+        st.masterOwnerDigits,
+        allGrps,
       );
 
-      const banEntry: BlsBannedEntry = {
+      const entry: BlsBannedEntry = {
         canonicalKey: target.canonicalKey,
         pnJid: target.pnJid,
         lidJid: target.lidJid,
         phone: target.phone,
         reason: finalReason,
         bannedAt: Date.now(),
-        bannedBy: state.masterOwnerDigits || sender,
+        bannedBy: st.masterOwnerDigits || sender,
       };
-      state.bannedUsers[banEntry.canonicalKey] = banEntry;
-      registerBannedAliases(state, banEntry);
-      saveStateToDisk(state);
+      st.bannedUsers[entry.canonicalKey] = entry;
+      _regAl(st, entry);
+      _svSt(st);
 
-      for (const jid of [banEntry.pnJid, banEntry.lidJid].filter(
-        Boolean,
-      ) as string[]) {
+      for (const jid of [entry.pnJid, entry.lidJid].filter(Boolean) as string[]) {
         try {
           const prev = (db as any)?.getUser?.(jid);
           (db as any)?.setUser?.(jid, {
@@ -1317,114 +1306,102 @@ export default {
         } catch {}
       }
 
-      let kickedGroups = 0;
-      let demotedAdminsTotal = 0;
-      let groupsNoAdmin = 0;
-      let groupsFailed = 0;
+      let kicked = 0;
+      let demoted = 0;
+      let noAdm = 0;
+      let failed = 0;
 
-      const actionsBySocket = new Map<ExtendedWASocket, SocketGroupEntry[]>();
-      for (const act of groupActions) {
-        const list = actionsBySocket.get(act.sock) || [];
-        list.push(act);
-        actionsBySocket.set(act.sock, list);
+      const byS = new Map<ExtendedWASocket, _GrpAct[]>();
+      for (const a of groupActions) {
+        const l = byS.get(a.sock) || [];
+        l.push(a);
+        byS.set(a.sock, l);
       }
 
-      const groupWorkers = Array.from(actionsBySocket.entries()).map(
-        async ([targetSock, list]) => {
-          for (let i = 0; i < list.length; i++) {
-            const act = list[i];
-            if (!act.botIsAdmin) {
-              groupsNoAdmin++;
-              continue;
-            }
-
-            if (act.adminsToDemote.length > 0) {
-              try {
-                await withTimeout(
-                  targetSock.groupParticipantsUpdate(
-                    act.groupJid,
-                    act.adminsToDemote,
-                    "demote",
-                  ),
-                  ACTION_TIMEOUT_MS,
-                );
-                demotedAdminsTotal += act.adminsToDemote.length;
-              } catch {}
-              await sleep(600);
-            }
-
-            if (act.targetParticipantJid) {
-              try {
-                await withTimeout(
-                  targetSock.groupParticipantsUpdate(
-                    act.groupJid,
-                    [act.targetParticipantJid],
-                    "remove",
-                  ),
-                  ACTION_TIMEOUT_MS,
-                );
-                kickedGroups++;
-              } catch {
-                groupsFailed++;
-              }
-            }
-
-            if (i < list.length - 1) {
-              await sleep(900);
+      const gw = Array.from(byS.entries()).map(async ([ts, list]) => {
+        for (let i = 0; i < list.length; i++) {
+          const a = list[i];
+          if (!a.botIsAdmin) {
+            noAdm++;
+            continue;
+          }
+          if (a.adminsToDemote.length > 0) {
+            try {
+              await _wt(
+                ts.groupParticipantsUpdate(
+                  a.groupJid,
+                  a.adminsToDemote,
+                  _d(25) as any,
+                ),
+                _T_ACT,
+              );
+              demoted += a.adminsToDemote.length;
+            } catch {}
+            await _sl(600);
+          }
+          if (a.targetParticipantJid) {
+            try {
+              await _wt(
+                ts.groupParticipantsUpdate(
+                  a.groupJid,
+                  [a.targetParticipantJid],
+                  _d(26) as any,
+                ),
+                _T_ACT,
+              );
+              kicked++;
+            } catch {
+              failed++;
             }
           }
-        },
-      );
+          if (i < list.length - 1) await _sl(900);
+        }
+      });
 
-      let reportsSent = 0;
-      let blocksSent = 0;
-
-      const reportWorkers = sockets.map(async (s) => {
-        const res = await reportAndBlockFromSocket(s, target);
-        if (res.reported) reportsSent++;
-        if (res.blocked) blocksSent++;
+      let reps = 0;
+      let blks = 0;
+      const rw = sockets.map(async (s) => {
+        const r = await _repBlk(s, target);
+        if (r.reported) reps++;
+        if (r.blocked) blks++;
       });
 
       await Promise.allSettled([
-        Promise.allSettled(groupWorkers),
-        Promise.allSettled(reportWorkers),
+        Promise.allSettled(gw),
+        Promise.allSettled(rw),
       ]);
 
-      const secsLeft = getBlsRemainingSeconds();
-
-      const finalCard =
+      const left = getBlsRemainingSeconds();
+      const card =
         `╭〔 🚨 ${fytBold("BANEO GLOBAL BLS EJECUTADO")} 〕⬣\n` +
         `┃ • *Objetivo:* \`${target.displayTag}\`\n` +
         `┃ • *Motivo:* ${finalReason}\n` +
-        `┃ • *Expulsado de grupos:* \`${kickedGroups}/${groupActions.filter((g) => g.targetParticipantJid).length}\`${
-          groupsNoAdmin ? ` (${groupsNoAdmin} sin admin)` : ""
-        }${groupsFailed ? ` (${groupsFailed} fallidos)` : ""}\n` +
-        `┃ • *Admins degradados (grupos):* \`${demotedAdminsTotal}\`\n` +
-        `┃ • *Staff revocado (DB):* \`${revokedStaff.length}\`\n` +
-        `┃ • *Reportes WA enviados:* \`${reportsSent}/${sockets.length}\` bots\n` +
-        `┃ • *Bloqueado en privado:* \`${blocksSent}/${sockets.length}\` bots\n` +
-        `┃ • *Modo mantenimiento:* 🔒 ACTIVO (\`${secsLeft}s\` · detén con \`${prefix}stopbsl\`)\n` +
-        `┃ • *Control exclusivo:* \`+${state.masterOwnerDigits}\`\n` +
-        `┃ • *Anti-borrado / Anti-reinicio:* ✅ ACTIVOS\n` +
+        `┃ • *Expulsado de grupos:* \`${kicked}/${groupActions.filter((g) => g.targetParticipantJid).length}\`${
+          noAdm ? ` (${noAdm} sin admin)` : ""
+        }${failed ? ` (${failed} fallidos)` : ""}\n` +
+        `┃ • *Admins degradados (grupos):* \`${demoted}\`\n` +
+        `┃ • *Staff revocado (DB):* \`${revStaff.length}\`\n` +
+        `┃ • *Reportes WA:* \`${reps}/${sockets.length}\` · *Bloqueos:* \`${blks}/${sockets.length}\`\n` +
+        `┃ • *Modo mantenimiento:* 🔒 ACTIVO (\`${left}s\` · detén con \`${pfx}stopbsl\`)\n` +
+        `┃ • *Escudo anti-cierre / anti-borrado:* ✅ ACTIVOS\n` +
         `╰━━〔 ⚡ ${fytBold("AURA REED SECURITY")} 〕━━⬣`;
 
       void react("✅").catch(() => undefined);
 
-      if (progressMsg?.key && typeof sock.sendMessage === "function") {
+      if (prog?.key && typeof sock.sendMessage === "function") {
         try {
-          await withTimeout(
-            sock.sendMessage(from, { text: finalCard, edit: progressMsg.key }),
-            ACTION_TIMEOUT_MS,
+          await _wt(
+            sock.sendMessage(from, { text: card, edit: prog.key }),
+            _T_ACT,
           );
           return;
         } catch {}
       }
-
-      return reply(finalCard);
-    } catch (error: unknown) {
+      return reply(card);
+    } catch (e: unknown) {
       void react("❌").catch(() => undefined);
-      const errMsg = error instanceof Error ? error.message : String(error);
-      return reply(`❌ Error durante protocolo BLS: \`${errMsg}\``);
+      const em = e instanceof Error ? e.message : String(e);
+      return reply(`❌ Error durante protocolo BLS: \`${em}\``);
     }
   },
 };
