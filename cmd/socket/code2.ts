@@ -1,11 +1,15 @@
 import { jidNormalizedUser } from "baileys";
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import {
   createServer,
   type IncomingMessage,
   type Server,
   type ServerResponse,
 } from "node:http";
+import path from "node:path";
 import type { CommandContext, ExtendedWASocket } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
 import {
@@ -16,16 +20,16 @@ import { db } from "../../database/AuraDB.ts";
 
 const COMMAND_NAMES = ["code2", "serbotweb", "subbotweb"];
 const PORT = Number(process.env.CODE2_PORT || 3085);
-const HOST = String(process.env.CODE2_HOST || "0.0.0.0").trim();
-const PUBLIC_BASE_URL = String(
-  process.env.CODE2_PUBLIC_URL || `http://127.0.0.1:${PORT}`,
-)
+const HOST = String(process.env.CODE2_HOST || "127.0.0.1").trim();
+const ENV_PUBLIC_URL = String(process.env.CODE2_PUBLIC_URL || "")
   .trim()
   .replace(/\/+$/, "");
 const SESSION_TTL_MS = 10 * 60 * 1000;
 const PAIRING_TTL_MS = 62 * 1000;
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_RETRIES = 2;
+const TUNNEL_BOOT_TIMEOUT_MS = 18_000;
+const BIN_CACHE_DIR = path.resolve(process.cwd(), "cache", "bin");
 
 type SessionStatus =
   | "waiting_form"
@@ -70,7 +74,11 @@ const gCode2 = globalThis as unknown as {
   __auraCode2Sessions?: Map<string, Code2Session>;
   __auraCode2ByRequester?: Map<string, string>;
   __auraCode2Server?: Server;
-  __auraCode2ServerReady?: boolean;
+  __auraCode2ServerPromise?: Promise<void>;
+  __auraCode2TunnelProc?: ChildProcess;
+  __auraCode2TunnelUrl?: string;
+  __auraCode2TunnelPromise?: Promise<string>;
+  __auraCode2ExitHooked?: boolean;
   __auraCode2Cleanup?: NodeJS.Timeout;
   __auraCode2Ping?: NodeJS.Timeout;
 };
@@ -80,6 +88,13 @@ const requesterToToken = (gCode2.__auraCode2ByRequester ??= new Map<
   string,
   string
 >());
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+}
 
 function cleanDigits(val: unknown): string {
   return String(val || "").replace(/\D/g, "");
@@ -109,6 +124,10 @@ function normalizeLocalPhone(prefix: string, rawPhone: string): string {
   return n;
 }
 
+function isLocalUrl(url: string): boolean {
+  return /^https?:\/\/(127\.0\.0\.1|localhost|0\.0\.0\.0)(:|\/|$)/i.test(url);
+}
+
 async function qrToDataUrl(qrText: string): Promise<string> {
   try {
     const mod: any = await import("qrcode");
@@ -118,6 +137,313 @@ async function qrToDataUrl(qrText: string): Promise<string> {
     }
   } catch {}
   return "";
+}
+
+function registerTunnelExitHook(): void {
+  if (gCode2.__auraCode2ExitHooked) return;
+  gCode2.__auraCode2ExitHooked = true;
+
+  const killActiveTunnel = () => {
+    const proc = gCode2.__auraCode2TunnelProc;
+    if (proc && !proc.killed) {
+      try {
+        proc.kill("SIGTERM");
+      } catch {}
+    }
+    gCode2.__auraCode2TunnelProc = undefined;
+    gCode2.__auraCode2TunnelUrl = undefined;
+  };
+
+  process.once("exit", killActiveTunnel);
+  process.once("SIGINT", killActiveTunnel);
+  process.once("SIGTERM", killActiveTunnel);
+}
+
+function getCloudflaredDownloadSpec(): { url: string; fileName: string } | null {
+  const plat = process.platform;
+  const arch = process.arch;
+  const base =
+    "https://github.com/cloudflare/cloudflared/releases/latest/download";
+
+  if (plat === "linux") {
+    if (arch === "x64") {
+      return { url: `${base}/cloudflared-linux-amd64`, fileName: "cloudflared" };
+    }
+    if (arch === "arm64") {
+      return { url: `${base}/cloudflared-linux-arm64`, fileName: "cloudflared" };
+    }
+    if (arch === "arm") {
+      return { url: `${base}/cloudflared-linux-arm`, fileName: "cloudflared" };
+    }
+  } else if (plat === "win32") {
+    if (arch === "x64") {
+      return {
+        url: `${base}/cloudflared-windows-amd64.exe`,
+        fileName: "cloudflared.exe",
+      };
+    }
+    if (arch === "ia32") {
+      return {
+        url: `${base}/cloudflared-windows-386.exe`,
+        fileName: "cloudflared.exe",
+      };
+    }
+  }
+
+  return null;
+}
+
+async function ensureCloudflaredBinary(): Promise<string | null> {
+  const spec = getCloudflaredDownloadSpec();
+  const exeName = process.platform === "win32" ? "cloudflared.exe" : "cloudflared";
+  const localPath = path.join(BIN_CACHE_DIR, spec?.fileName || exeName);
+
+  if (existsSync(localPath)) {
+    return localPath;
+  }
+
+  if (!spec) return null;
+
+  try {
+    await mkdir(BIN_CACHE_DIR, { recursive: true });
+    const res = await fetch(spec.url, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(45_000),
+    });
+    if (!res.ok) return null;
+    const data = new Uint8Array(await res.arrayBuffer());
+    if (data.byteLength < 1024 * 1024) return null;
+
+    const tmpPath = `${localPath}.${randomBytes(4).toString("hex")}.tmp`;
+    await writeFile(tmpPath, data);
+    if (process.platform !== "win32") {
+      await chmod(tmpPath, 0o755);
+    }
+    await rename(tmpPath, localPath);
+    return localPath;
+  } catch {
+    return null;
+  }
+}
+
+function spawnTunnelAndExtractUrl(
+  bin: string,
+  args: string[],
+  urlRegex: RegExp,
+): Promise<{ url: string; proc: ChildProcess }> {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let outputTail = "";
+
+    let proc: ChildProcess;
+    try {
+      proc = spawn(bin, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error(String(err)));
+      return;
+    }
+
+    const cleanupFailure = (reason: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        proc.kill("SIGTERM");
+      } catch {}
+      reject(new Error(reason));
+    };
+
+    const timer = setTimeout(() => {
+      cleanupFailure(`Timeout iniciando túnel con ${path.basename(bin)}.`);
+    }, TUNNEL_BOOT_TIMEOUT_MS);
+    timer.unref?.();
+
+    const onChunk = (chunk: Buffer | string) => {
+      const text = chunk.toString();
+      outputTail = (outputTail + text).slice(-4096);
+      const match = outputTail.match(urlRegex);
+      if (match?.[0] && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve({
+          url: match[0].replace(/\/+$/, ""),
+          proc,
+        });
+      }
+    };
+
+    proc.stdout?.on("data", onChunk);
+    proc.stderr?.on("data", onChunk);
+
+    proc.once("error", (err) => {
+      cleanupFailure(err.message || `No se pudo ejecutar ${bin}.`);
+    });
+
+    proc.once("exit", (code) => {
+      if (!settled) {
+        cleanupFailure(`${path.basename(bin)} cerró antes de entregar URL (código ${code ?? "?"}).`);
+      }
+    });
+  });
+}
+
+async function waitForPublicHealth(baseUrl: string): Promise<boolean> {
+  const healthUrl = `${baseUrl}/code2/health`;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      const res = await fetch(healthUrl, {
+        signal: AbortSignal.timeout(3_500),
+      });
+      if (res.ok) return true;
+    } catch {}
+    await sleep(900);
+  }
+  return false;
+}
+
+async function openFreePublicTunnel(): Promise<string> {
+  registerTunnelExitHook();
+
+  const nullFile = process.platform === "win32" ? "NUL" : "/dev/null";
+  const targetHttp = `http://127.0.0.1:${PORT}`;
+  const attempts: Array<{
+    name: string;
+    run: () => Promise<{ url: string; proc: ChildProcess }>;
+  }> = [
+    {
+      name: "cloudflared-path",
+      run: () =>
+        spawnTunnelAndExtractUrl(
+          "cloudflared",
+          ["tunnel", "--no-autoupdate", "--url", targetHttp],
+          /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i,
+        ),
+    },
+    {
+      name: "cloudflared-auto",
+      run: async () => {
+        const bin = await ensureCloudflaredBinary();
+        if (!bin) throw new Error("No se pudo descargar cloudflared.");
+        return spawnTunnelAndExtractUrl(
+          bin,
+          ["tunnel", "--no-autoupdate", "--url", targetHttp],
+          /https:\/\/[a-z0-9-]+\.trycloudflare\.com/i,
+        );
+      },
+    },
+    {
+      name: "localhost-run",
+      run: () =>
+        spawnTunnelAndExtractUrl(
+          "ssh",
+          [
+            "-T",
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            `UserKnownHostsFile=${nullFile}`,
+            "-o",
+            "ServerAliveInterval=30",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-R",
+            `80:127.0.0.1:${PORT}`,
+            "nokey@localhost.run",
+          ],
+          /https:\/\/[a-z0-9-]+\.lhr\.life/i,
+        ),
+    },
+    {
+      name: "serveo",
+      run: () =>
+        spawnTunnelAndExtractUrl(
+          "ssh",
+          [
+            "-T",
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            `UserKnownHostsFile=${nullFile}`,
+            "-o",
+            "ServerAliveInterval=30",
+            "-o",
+            "ServerAliveCountMax=3",
+            "-o",
+            "ExitOnForwardFailure=yes",
+            "-R",
+            `80:127.0.0.1:${PORT}`,
+            "serveo.net",
+          ],
+          /https:\/\/[a-z0-9-]+\.(?:serveo\.net|serveousercontent\.com)/i,
+        ),
+    },
+  ];
+
+  let lastError = "No se pudo abrir ningún túnel público.";
+
+  for (const attempt of attempts) {
+    try {
+      const { url, proc } = await attempt.run();
+      const reachable = await waitForPublicHealth(url);
+      if (!reachable) {
+        try {
+          proc.kill("SIGTERM");
+        } catch {}
+        lastError = `El túnel ${attempt.name} no respondió en /code2/health.`;
+        continue;
+      }
+
+      if (gCode2.__auraCode2TunnelProc && gCode2.__auraCode2TunnelProc !== proc) {
+        try {
+          gCode2.__auraCode2TunnelProc.kill("SIGTERM");
+        } catch {}
+      }
+
+      gCode2.__auraCode2TunnelProc = proc;
+      gCode2.__auraCode2TunnelUrl = url;
+
+      proc.once("exit", () => {
+        if (gCode2.__auraCode2TunnelProc === proc) {
+          gCode2.__auraCode2TunnelProc = undefined;
+          gCode2.__auraCode2TunnelUrl = undefined;
+        }
+      });
+
+      return url;
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  throw new Error(lastError);
+}
+
+async function resolvePublicBaseUrl(): Promise<string> {
+  if (ENV_PUBLIC_URL && !isLocalUrl(ENV_PUBLIC_URL)) {
+    return ENV_PUBLIC_URL;
+  }
+
+  if (
+    gCode2.__auraCode2TunnelUrl &&
+    gCode2.__auraCode2TunnelProc &&
+    !gCode2.__auraCode2TunnelProc.killed &&
+    gCode2.__auraCode2TunnelProc.exitCode === null
+  ) {
+    return gCode2.__auraCode2TunnelUrl;
+  }
+
+  if (!gCode2.__auraCode2TunnelPromise) {
+    gCode2.__auraCode2TunnelPromise = openFreePublicTunnel().finally(() => {
+      gCode2.__auraCode2TunnelPromise = undefined;
+    });
+  }
+
+  return gCode2.__auraCode2TunnelPromise;
 }
 
 function serializeSession(session: Code2Session) {
@@ -1176,7 +1502,7 @@ function renderExpiredPage(): string {
 </html>`;
 }
 
-function startCode2Server(): boolean {
+function ensureCode2ServerReady(): Promise<void> {
   if (!gCode2.__auraCode2Cleanup) {
     gCode2.__auraCode2Cleanup = setInterval(() => {
       const now = Date.now();
@@ -1209,189 +1535,195 @@ function startCode2Server(): boolean {
     gCode2.__auraCode2Ping.unref?.();
   }
 
-  if (gCode2.__auraCode2Server) {
-    return Boolean(gCode2.__auraCode2ServerReady);
+  if (gCode2.__auraCode2ServerPromise) {
+    return gCode2.__auraCode2ServerPromise;
   }
 
-  const server = createServer(async (req, res) => {
-    try {
-      const parsed = new URL(
-        req.url || "/",
-        `http://${req.headers.host || "localhost"}`,
-      );
-      const pathname = parsed.pathname;
-
-      if (req.method === "GET" && pathname === "/code2/health") {
-        sendJson(res, 200, { ok: true, activeForms: sessions.size });
-        return;
-      }
-
-      const pageMatch = pathname.match(/^\/code2\/([a-f0-9]{24,64})$/i);
-      if (req.method === "GET" && pageMatch) {
-        const session = getValidSession(pageMatch[1]);
-        if (!session) {
-          sendHtml(res, 404, renderExpiredPage());
-          return;
-        }
-        sendHtml(res, 200, renderFormPage(session.token, session.premiumToken));
-        return;
-      }
-
-      const eventsMatch = pathname.match(
-        /^\/code2\/api\/events\/([a-f0-9]{24,64})$/i,
-      );
-      if (req.method === "GET" && eventsMatch) {
-        const session = getValidSession(eventsMatch[1]);
-        if (!session) {
-          sendJson(res, 404, { error: "Sesión expirada." });
-          return;
-        }
-        res.writeHead(200, {
-          "Content-Type": "text/event-stream; charset=utf-8",
-          "Cache-Control": "no-cache, no-transform",
-          Connection: "keep-alive",
-          "X-Accel-Buffering": "no",
-        });
-        session.sseClients.add(res);
-        res.write(
-          `event: state\ndata: ${JSON.stringify(serializeSession(session))}\n\n`,
+  gCode2.__auraCode2ServerPromise = new Promise<void>((resolve, reject) => {
+    const server = createServer(async (req, res) => {
+      try {
+        const parsed = new URL(
+          req.url || "/",
+          `http://${req.headers.host || "localhost"}`,
         );
-        req.on("close", () => {
-          session.sseClients.delete(res);
-        });
-        return;
-      }
+        const pathname = parsed.pathname;
 
-      const statusMatch = pathname.match(
-        /^\/code2\/api\/status\/([a-f0-9]{24,64})$/i,
-      );
-      if (req.method === "GET" && statusMatch) {
-        const session = getValidSession(statusMatch[1]);
-        if (!session) {
-          sendJson(res, 404, {
-            status: "expired",
-            errorMessage: "Sesión expirada.",
-          });
-          return;
-        }
-        sendJson(res, 200, serializeSession(session));
-        return;
-      }
-
-      const submitMatch = pathname.match(
-        /^\/code2\/api\/submit\/([a-f0-9]{24,64})$/i,
-      );
-      if (req.method === "POST" && submitMatch) {
-        const session = getValidSession(submitMatch[1]);
-        if (!session) {
-          sendJson(res, 404, {
-            error: "El formulario expiró. Solicita otro con .code2.",
-          });
-          return;
-        }
-        if (session.status !== "waiting_form") {
-          sendJson(res, 409, { error: "Este formulario ya está en curso." });
+        if (req.method === "GET" && pathname === "/code2/health") {
+          sendJson(res, 200, { ok: true, activeForms: sessions.size });
           return;
         }
 
-        const body = await readJsonBody(req);
-        const method: PairingMethod = body.method === "qr" ? "qr" : "code";
-        const countryPrefix = cleanDigits(body.countryPrefix);
-        const phoneNumber = normalizeLocalPhone(countryPrefix, body.phoneNumber);
-        const botName = sanitizeName(body.botName);
-        const premiumToken = sanitizeToken(body.premiumToken || session.premiumToken);
-        const fullPhone = method === "code" ? `${countryPrefix}${phoneNumber}` : "";
-
-        if (method === "code") {
-          if (!countryPrefix || countryPrefix.length > 4) {
-            sendJson(res, 400, { error: "Prefijo de país inválido." });
+        const pageMatch = pathname.match(/^\/code2\/([a-f0-9]{24,64})$/i);
+        if (req.method === "GET" && pageMatch) {
+          const session = getValidSession(pageMatch[1]);
+          if (!session) {
+            sendHtml(res, 404, renderExpiredPage());
             return;
           }
-          if (fullPhone.length < 7 || fullPhone.length > 15) {
-            sendJson(res, 400, {
-              error: "Número telefónico fuera de rango válido.",
+          sendHtml(res, 200, renderFormPage(session.token, session.premiumToken));
+          return;
+        }
+
+        const eventsMatch = pathname.match(
+          /^\/code2\/api\/events\/([a-f0-9]{24,64})$/i,
+        );
+        if (req.method === "GET" && eventsMatch) {
+          const session = getValidSession(eventsMatch[1]);
+          if (!session) {
+            sendJson(res, 404, { error: "Sesión expirada." });
+            return;
+          }
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            Connection: "keep-alive",
+            "X-Accel-Buffering": "no",
+          });
+          res.flushHeaders?.();
+          session.sseClients.add(res);
+          res.write(
+            `event: state\ndata: ${JSON.stringify(serializeSession(session))}\n\n`,
+          );
+          req.on("close", () => {
+            session.sseClients.delete(res);
+          });
+          return;
+        }
+
+        const statusMatch = pathname.match(
+          /^\/code2\/api\/status\/([a-f0-9]{24,64})$/i,
+        );
+        if (req.method === "GET" && statusMatch) {
+          const session = getValidSession(statusMatch[1]);
+          if (!session) {
+            sendJson(res, 404, {
+              status: "expired",
+              errorMessage: "Sesión expirada.",
             });
             return;
           }
-        }
-        if (!botName) {
-          sendJson(res, 400, { error: "Debes ingresar un nombre." });
+          sendJson(res, 200, serializeSession(session));
           return;
         }
 
-        session.method = method;
-        session.countryPrefix = countryPrefix;
-        session.phoneNumber = phoneNumber;
-        session.fullPhone = fullPhone;
-        session.botName = botName;
-        session.premiumToken = premiumToken;
+        const submitMatch = pathname.match(
+          /^\/code2\/api\/submit\/([a-f0-9]{24,64})$/i,
+        );
+        if (req.method === "POST" && submitMatch) {
+          const session = getValidSession(submitMatch[1]);
+          if (!session) {
+            sendJson(res, 404, {
+              error: "El formulario expiró. Solicita otro con .code2.",
+            });
+            return;
+          }
+          if (session.status !== "waiting_form") {
+            sendJson(res, 409, { error: "Este formulario ya está en curso." });
+            return;
+          }
 
-        startSubBotPairing(session);
-        sendJson(res, 200, serializeSession(session));
-        return;
-      }
+          const body = await readJsonBody(req);
+          const method: PairingMethod = body.method === "qr" ? "qr" : "code";
+          const countryPrefix = cleanDigits(body.countryPrefix);
+          const phoneNumber = normalizeLocalPhone(countryPrefix, body.phoneNumber);
+          const botName = sanitizeName(body.botName);
+          const premiumToken = sanitizeToken(
+            body.premiumToken || session.premiumToken,
+          );
+          const fullPhone =
+            method === "code" ? `${countryPrefix}${phoneNumber}` : "";
 
-      const retryMatch = pathname.match(
-        /^\/code2\/api\/retry\/([a-f0-9]{24,64})$/i,
-      );
-      if (req.method === "POST" && retryMatch) {
-        const session = getValidSession(retryMatch[1]);
-        if (!session) {
-          sendJson(res, 404, { error: "Sesión expirada." });
+          if (method === "code") {
+            if (!countryPrefix || countryPrefix.length > 4) {
+              sendJson(res, 400, { error: "Prefijo de país inválido." });
+              return;
+            }
+            if (fullPhone.length < 7 || fullPhone.length > 15) {
+              sendJson(res, 400, {
+                error: "Número telefónico fuera de rango válido.",
+              });
+              return;
+            }
+          }
+          if (!botName) {
+            sendJson(res, 400, { error: "Debes ingresar un nombre." });
+            return;
+          }
+
+          session.method = method;
+          session.countryPrefix = countryPrefix;
+          session.phoneNumber = phoneNumber;
+          session.fullPhone = fullPhone;
+          session.botName = botName;
+          session.premiumToken = premiumToken;
+
+          startSubBotPairing(session);
+          sendJson(res, 200, serializeSession(session));
           return;
         }
-        if (
-          (session.status !== "error" && session.status !== "expired") ||
-          session.retriesUsed >= MAX_RETRIES
-        ) {
-          sendJson(res, 409, { error: "No hay reintentos disponibles." });
+
+        const retryMatch = pathname.match(
+          /^\/code2\/api\/retry\/([a-f0-9]{24,64})$/i,
+        );
+        if (req.method === "POST" && retryMatch) {
+          const session = getValidSession(retryMatch[1]);
+          if (!session) {
+            sendJson(res, 404, { error: "Sesión expirada." });
+            return;
+          }
+          if (
+            (session.status !== "error" && session.status !== "expired") ||
+            session.retriesUsed >= MAX_RETRIES
+          ) {
+            sendJson(res, 409, { error: "No hay reintentos disponibles." });
+            return;
+          }
+          session.retriesUsed += 1;
+          session.status = "waiting_form";
+          session.pairingCode = "";
+          session.qrDataUrl = "";
+          session.errorMessage = "";
+          session.closeNotified = false;
+          session.resultNotified = false;
+          session.updatedAt = Date.now();
+          broadcastSession(session);
+          sendJson(res, 200, serializeSession(session));
           return;
         }
-        session.retriesUsed += 1;
-        session.status = "waiting_form";
-        session.pairingCode = "";
-        session.qrDataUrl = "";
-        session.errorMessage = "";
-        session.closeNotified = false;
-        session.resultNotified = false;
-        session.updatedAt = Date.now();
-        broadcastSession(session);
-        sendJson(res, 200, serializeSession(session));
-        return;
-      }
 
-      const closeMatch = pathname.match(
-        /^\/code2\/api\/close\/([a-f0-9]{24,64})$/i,
-      );
-      if (req.method === "POST" && closeMatch) {
-        const session = getValidSession(closeMatch[1]);
-        if (session) {
-          await sendWhatsAppStatus(session, "close");
+        const closeMatch = pathname.match(
+          /^\/code2\/api\/close\/([a-f0-9]{24,64})$/i,
+        );
+        if (req.method === "POST" && closeMatch) {
+          const session = getValidSession(closeMatch[1]);
+          if (session) {
+            await sendWhatsAppStatus(session, "close");
+          }
+          sendJson(res, 200, { ok: true });
+          return;
         }
-        sendJson(res, 200, { ok: true });
-        return;
+
+        sendJson(res, 404, { error: "Ruta no encontrada." });
+      } catch (err) {
+        sendJson(res, 500, {
+          error: err instanceof Error ? err.message : "Error interno.",
+        });
       }
+    });
 
-      sendJson(res, 404, { error: "Ruta no encontrada." });
-    } catch (err) {
-      sendJson(res, 500, {
-        error: err instanceof Error ? err.message : "Error interno.",
-      });
-    }
+    server.once("error", (err) => {
+      gCode2.__auraCode2Server = undefined;
+      gCode2.__auraCode2ServerPromise = undefined;
+      reject(err);
+    });
+
+    server.listen(PORT, HOST, () => {
+      gCode2.__auraCode2Server = server;
+      resolve();
+    });
   });
 
-  server.on("error", () => {
-    gCode2.__auraCode2ServerReady = false;
-    gCode2.__auraCode2Server = undefined;
-  });
-
-  server.listen(PORT, HOST, () => {
-    gCode2.__auraCode2ServerReady = true;
-  });
-
-  gCode2.__auraCode2Server = server;
-  gCode2.__auraCode2ServerReady = true;
-  return true;
+  return gCode2.__auraCode2ServerPromise;
 }
 
 export default {
@@ -1401,18 +1733,24 @@ export default {
   aliases: COMMAND_NAMES,
   category: "subbot",
   description:
-    "Abre un portal web personal en tiempo real (SSE) para vincularse como Sub-Bot por código o QR y confirmar al cerrar.",
+    "Abre un portal web público automático (con túnel HTTPS gratuito) para vincularse como Sub-Bot por código o QR y confirmar al cerrar.",
   cooldown: 5,
 
   async run(ctx: CommandContext) {
     const { sock, from, sender, args = [], usedPrefix, reply, react } = ctx;
     const prefix = usedPrefix || ".";
 
-    const started = startCode2Server();
-    if (!started) {
+    void react("⏳").catch(() => undefined);
+
+    let publicBaseUrl = "";
+    try {
+      await ensureCode2ServerReady();
+      publicBaseUrl = await resolvePublicBaseUrl();
+    } catch (error) {
       void react("❌").catch(() => undefined);
+      const reason = error instanceof Error ? error.message : String(error);
       return reply(
-        `❌ No se pudo iniciar el portal web en el puerto \`${PORT}\`. Revisa si otro proceso lo está usando o cambia \`CODE2_PORT\` en tu \`.env\`.`,
+        `❌ No se pudo abrir el túnel público del portal en este momento (\`${reason}\`). Intenta de nuevo en unos segundos.`,
       );
     }
 
@@ -1457,12 +1795,7 @@ export default {
     sessions.set(token, session);
     requesterToToken.set(sender, token);
 
-    const formUrl = `${PUBLIC_BASE_URL}/code2/${token}`;
-    const localWarning = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(
-      PUBLIC_BASE_URL,
-    )
-      ? `\n┃ ⚠️ *Nota host:* Define \`CODE2_PUBLIC_URL\` en tu \`.env\` para que abra desde otros celulares.`
-      : "";
+    const formUrl = `${publicBaseUrl}/code2/${token}`;
 
     void react("🌐").catch(() => undefined);
 
@@ -1473,7 +1806,7 @@ export default {
         `┃ • *Entra aquí:* ${formUrl}\n` +
         `┃ • *Incluye:* prefijo de país, número, nombre y modo Código/QR.\n` +
         `┃ • *Enlace personal válido por:* 10 minutos.\n` +
-        `┃ • Al terminar o cerrar el formulario te avisaré aquí si fuiste vinculado con éxito.${localWarning}\n` +
+        `┃ • Al terminar o cerrar el formulario te avisaré aquí si fuiste vinculado con éxito.\n` +
         `╰━━〔 ⚡ ${fytBold("AURA REED")} 〕━━⬣`,
     );
   },
