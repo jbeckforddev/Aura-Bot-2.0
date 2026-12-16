@@ -5,7 +5,6 @@ import {
   economyUser,
   saveEconomy,
 } from "../../core/economyRuntime.ts";
-import { getActivePremBots } from "../../connection/premBotManager.ts";
 import { t } from "../../src/langs/index.ts";
 
 const gSteal = globalThis as unknown as {
@@ -137,82 +136,6 @@ function checkIsMaster(
   return false;
 }
 
-function checkIsPremBotUser(
-  ctx: CommandContext,
-  rawJid: string,
-  ids: Set<string>,
-): boolean {
-  const ctxAny = ctx as Record<string, any>;
-  if (ctxAny.isPremBot || ctxAny.isPremium) return true;
-
-  try {
-    const activePrems = getActivePremBots?.() || [];
-    for (const item of activePrems as any[]) {
-      const s = item?.sock ?? item;
-      const candidates = [
-        s?.user?.id,
-        s?.user?.lid,
-        item?.jid,
-        item?.owner,
-        item?.ownerJid,
-        item?.requester,
-        item?.phoneNumber,
-        item?.sessionName,
-      ]
-        .map(cleanDigits)
-        .filter(Boolean);
-      if (candidates.some((d) => ids.has(d))) return true;
-    }
-  } catch {}
-
-  try {
-    const dbAny = ctx.db as Record<string, any> | undefined;
-    const jidCandidates = new Set<string>([rawJid]);
-    for (const d of ids) {
-      jidCandidates.add(`${d}@s.whatsapp.net`);
-      jidCandidates.add(`${d}@lid`);
-    }
-
-    for (const candidate of jidCandidates) {
-      const botRec = dbAny?.getBot?.(candidate);
-      if (botRec) {
-        const typeStr = String(
-          botRec.type ||
-            botRec.botType ||
-            botRec.bot_type ||
-            botRec.data?.botType ||
-            "",
-        );
-        if (
-          botRec.isPremBot ||
-          botRec.isPremium ||
-          botRec.data?.isPremBot ||
-          /prem/i.test(typeStr)
-        ) {
-          return true;
-        }
-      }
-
-      const userRec = dbAny?.getUser?.(candidate);
-      if (userRec) {
-        if (
-          userRec.isPremBot ||
-          userRec.premBot ||
-          userRec.isPremium ||
-          userRec.premium ||
-          userRec.data?.isPremBot ||
-          userRec.data?.premBot ||
-          userRec.data?.isPremium
-        ) {
-          return true;
-        }
-      }
-    }
-  } catch {}
-
-  return false;
-}
-
 export default {
   name: ["steal", "robar"],
   category: "economy",
@@ -234,14 +157,11 @@ export default {
 
     const masterThief = checkIsMaster(ctx, ctx.sender, senderIds, true);
     const masterVictim = checkIsMaster(ctx, target, targetIds, false);
-    const premBotThief = masterThief
-      ? true
-      : checkIsPremBotUser(ctx, ctx.sender, senderIds);
 
     const thief = economyUser(ctx);
     const victim = economyUser(ctx, target);
     const now = Date.now();
-    const cooldown = premBotThief ? 30 * 1000 : 120 * 1000;
+    const cooldown = masterThief ? 30 * 1000 : 60 * 60 * 1000;
 
     if (thief.lastSteal && now - thief.lastSteal < cooldown)
       return ctx.reply(
