@@ -18,7 +18,7 @@ export default {
       return ctx.reply("╭〔 💰 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ Uso: " + prefix + "addcoins @usuario 50000\n┃ O responde a un mensaje con " + prefix + "addcoins 50000\n╰━━━━━━━━━━━━⬣");
     }
     const amount = Number(args[0]);
-    if (!Number.isSafeInteger(amount) || amount > 1_000_000_000) return ctx.reply("Cantidad inválida. Máximo por operación: 1,000,000,000.");
+    if (!Number.isSafeInteger(amount) || amount > 1_000_000_000_000_000_000) return ctx.reply("Cantidad inválida. Máximo por operación: 1,000,000,000,000,000,000.");
     const target = await economyTarget(ctx);
     if (!/^\d+@(?:lid|s\.whatsapp\.net)$/.test(target)) return ctx.reply("Usuario inválido.");
     const messageId = ctx.msg.key?.id;
