@@ -24,7 +24,7 @@ export default {
       const url = new URL("tools/emojimix", DL_CONFIG.alya.BASE_URL);
       url.searchParams.set("emoji1", emojis[0]);
       url.searchParams.set("emoji2", emojis[1]);
-      url.searchParams.set("key", DL_CONFIG.alya.API_KEY);
+      url.searchParams.set("key", String(DL_CONFIG.alya.API_KEY));
       const raw = await withAlyaKeyFallback(url, async (keyedUrl) => {
         const response = await request(keyedUrl, { signal: AbortSignal.timeout(60000) });
         if (response.statusCode < 200 || response.statusCode >= 300) throw new Error(`HTTP ${response.statusCode}`);
