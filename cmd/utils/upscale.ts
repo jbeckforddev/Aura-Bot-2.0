@@ -1,6 +1,8 @@
 import type { CommandContext } from "../../types/index.d.ts";
 import { downloadMediaMessage } from "baileys";
 import { t } from "../../src/langs/index.ts";
+import { DL_CONFIG } from "../../config.ts";
+import { withAlyaKeyFallback } from "../../core/alyaKeyManager.ts";
 
 
 export default {
@@ -40,21 +42,16 @@ export default {
         }),
         source.mimetype?.includes("png") ? "image.png" : "image.jpg",
       );
-      const response = await fetch(
-        "https://api.alyacore.xyz/tools/upscale?key=AURA-BOT-JERIELB",
-        { method: "POST", body: form, signal: AbortSignal.timeout(120000) },
-      );
-      if (!response.ok) {
-        const details = (await response.text()).slice(0, 300);
-        throw new Error(
-          response.status === 504
-            ? "AlyaCore agotó el tiempo de procesamiento (504). Prueba nuevamente o con escala 2x."
-            : `AlyaCore respondió HTTP ${response.status}: ${details}`,
-        );
-      }
-      const result = Buffer.from(await response.arrayBuffer());
-      if (response.headers.get("content-type")?.includes("application/json"))
-        throw new Error("AlyaCore devolvió una respuesta JSON en vez de una imagen.");
+      const apiUrl = `${DL_CONFIG.alya.BASE_URL}tools/upscale?key=${DL_CONFIG.alya.API_KEY}`;
+      const result = await withAlyaKeyFallback(apiUrl, async (keyedUrl) => {
+        const response = await fetch(keyedUrl, { method: "POST", body: form, signal: AbortSignal.timeout(120000) });
+        if (!response.ok) {
+          const details = (await response.text()).slice(0, 300);
+          throw new Error(response.status === 504 ? "AlyaCore agotó el tiempo de procesamiento (504). Prueba nuevamente o con escala 2x." : `AlyaCore respondió HTTP ${response.status}: ${details}`);
+        }
+        if (response.headers.get("content-type")?.includes("application/json")) throw new Error("AlyaCore devolvió una respuesta JSON en vez de una imagen.");
+        return Buffer.from(await response.arrayBuffer());
+      });
       await reply({
         image: result,
         caption: t("cmd_value0_x_d72a94dd", { value0: scale }),

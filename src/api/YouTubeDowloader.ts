@@ -1,4 +1,5 @@
 import { fetch } from "undici";
+import { withAlyaKeyFallback } from "../../core/alyaKeyManager.ts";
 import { createDecipheriv } from "crypto";
 import {
   searchYouTubeVideo,
@@ -102,18 +103,14 @@ async function getAlyaCoreAudio(link: string): Promise<AlyaCoreData & { dl: stri
   try {
     return await Promise.any(
       endpoints.map(async (endpoint) => {
-        const response = await fetch(endpoint, { signal });
-        if (!response.ok) {
-          throw new Error(`AlyaCore respondió HTTP ${response.status}`);
-        }
-
-        const payload = (await response.json()) as {
-          status?: boolean;
-          data?: AlyaCoreData;
-        };
+        const payload = await withAlyaKeyFallback(endpoint, async (keyedUrl) => {
+          const response = await fetch(keyedUrl, { signal });
+          if (!response.ok) throw new Error(`AlyaCore respondió HTTP ${response.status}`);
+          return (await response.json()) as { status?: boolean; data?: AlyaCoreData; message?: string; error?: string };
+        });
         const downloadUrl = payload.data?.dl;
         if (payload.status !== true || typeof downloadUrl !== "string") {
-          throw new Error("AlyaCore no devolvió un enlace de descarga");
+          throw new Error(payload.message || payload.error || "AlyaCore no devolvió un enlace de descarga");
         }
 
         let parsedUrl: URL;

@@ -2,6 +2,7 @@ import type { CommandContext } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { DL_CONFIG } from "../../config.ts";
 import { t } from "../../src/langs/index.ts";
+import { withAlyaKeyFallback } from "../../core/alyaKeyManager.ts";
 
 
 export default {
@@ -18,11 +19,11 @@ export default {
     await react("🌐");
     try {
       const apiUrl = `${DL_CONFIG.alya.BASE_URL}tools/ssweb?url=${encodeURIComponent(url)}&device=pc&key=${DL_CONFIG.alya.API_KEY}`;
-      const response = await fetch(apiUrl, {
-        signal: AbortSignal.timeout(60000),
+      const image = await withAlyaKeyFallback(apiUrl, async (keyedUrl) => {
+        const response = await fetch(keyedUrl, { signal: AbortSignal.timeout(60000) });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return Buffer.from(await response.arrayBuffer());
       });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const image = Buffer.from(await response.arrayBuffer());
       const caption = t("cmd_value0_value1_value2_value3_e61ca70b", { value0: fytBold(t("cmd_screenshot_web_03bbad0a")), value1: fytBold(t("cmd_url_0e2d9b07")), value2: url, value3: fytBold(t("cmd_system_active_e403484a")) });
       await react("✅");
       return reply({ image, caption });

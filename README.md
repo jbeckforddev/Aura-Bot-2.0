@@ -128,6 +128,19 @@ Al iniciar por primera vez, selecciona uno de los métodos disponibles:
 
 No compartas tus credenciales ni los archivos de la carpeta `sessions/`.
 
+## 🔑 Claves de respaldo de AlyaCore
+
+El bot puede rotar automáticamente entre varias claves de AlyaCore cuando el proveedor rechaza una clave por autenticación o límite de uso (`401`, `403` o `429`). La clave principal se toma de `ALYA_API_KEY` si está definida; las claves adicionales se indican en `ALYA_API_KEYS`, separadas por comas. No guardes claves privadas en el repositorio.
+
+Ejemplo de variables de entorno (configúralas en el entorno donde ejecutas el bot):
+
+```bash
+ALYA_API_KEY=tu_clave_principal
+ALYA_API_KEYS=tu_clave_secundaria,tu_clave_terciaria
+```
+
+Si no defines estas variables, se conserva la clave configurada actualmente en `config.ts`. El fallback se aplica a las peticiones AlyaCore realizadas mediante los transportes compartidos y a las integraciones directas adaptadas.
+
 ## 🧩 Estructura principal
 
 ```text
