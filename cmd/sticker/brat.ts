@@ -44,7 +44,7 @@ export default {
       const api = DL_CONFIG.alya.BASE_URL.replace(/\/+$/, "");
       const url = new URL(`${api}/tools/brat`);
       url.searchParams.set("text", text);
-      url.searchParams.set("key", DL_CONFIG.alya.API_KEY);
+      url.searchParams.set("key", String(DL_CONFIG.alya.API_KEY));
       const output = await toSticker(await getSticker(url), false);
       const finalSticker = await applyStickerMetadata(
         output,

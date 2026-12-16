@@ -3,12 +3,19 @@ import { DL_CONFIG } from "../config.ts";
 const ALYA_HOST = new URL(DL_CONFIG.alya.BASE_URL).hostname.toLowerCase();
 
 export function getAlyaApiKeys(): string[] {
-  const configured = (process.env.ALYA_API_KEYS || "")
+  const configuredValue = DL_CONFIG.alya.API_KEY;
+  const configKeys = (Array.isArray(configuredValue) ? configuredValue : [configuredValue])
+    .map((key) => String(key).trim())
+    .filter(Boolean);
+  const envPrimary = process.env.ALYA_API_KEY?.trim();
+  const envAdditional = (process.env.ALYA_API_KEYS || "")
     .split(",")
     .map((key) => key.trim())
     .filter(Boolean);
-  const primary = process.env.ALYA_API_KEY?.trim() || DL_CONFIG.alya.API_KEY;
-  return [...new Set([primary, ...configured].filter(Boolean))];
+  const orderedKeys = envPrimary
+    ? [envPrimary, ...configKeys, ...envAdditional]
+    : [...configKeys, ...envAdditional];
+  return [...new Set(orderedKeys)];
 }
 
 function isAlyaUrl(value: string): boolean {
