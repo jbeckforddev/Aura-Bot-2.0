@@ -31,7 +31,7 @@ setupCustomTmp();
 export const DL_CONFIG = {
   alya: {
     BASE_URL: "https://api.alyacore.xyz/",
-    API_KEY: "AURA-BOT-JERIELB",
+    API_KEY: ["AURA-BOT-JERIELB", "LuferOS"],
   },
   lempi: {
     BASE_URL: "https://api.lempi.lat/",
