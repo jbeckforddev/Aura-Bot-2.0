@@ -11,6 +11,7 @@ import { Agent, interceptors, request } from "undici";
 import { formatCount as baseFormatCount } from "../utils/formatter.ts";
 import type { SearchItem } from "../types/index.d.ts";
 import { t } from "../src/langs/index.ts";
+import { withAlyaKeyFallback } from "./alyaKeyManager.ts";
 
 const BASE_AGENT_OPTIONS = {
   keepAliveTimeout: 30_000,
@@ -93,7 +94,7 @@ function resolveRequestHeaders(
   };
 }
 
-export async function requestJson<T = Record<string, unknown>>(
+async function requestJsonSingle<T = Record<string, unknown>>(
   url: string,
   timeout = 30000,
   headers: Record<string, string> = {},
@@ -141,6 +142,19 @@ export async function requestJson<T = Record<string, unknown>>(
     ? lastError
     : new Error("Solicitud fallida.");
 }
+
+
+export async function requestJson<T = Record<string, unknown>>(
+  url: string,
+  timeout = 30000,
+  headers: Record<string, string> = {},
+  signal?: AbortSignal,
+): Promise<T> {
+  return withAlyaKeyFallback(url, (keyedUrl) =>
+    requestJsonSingle<T>(keyedUrl, timeout, headers, signal),
+  );
+}
+
 
 export async function requestText(
   url: string,
@@ -226,7 +240,7 @@ async function streamBodyToFile(
   }
 }
 
-export async function downloadToCache(
+async function downloadToCacheSingle(
   url: string,
   timeout = 180000,
   headers: Record<string, string> = {},
@@ -335,6 +349,19 @@ export async function downloadToCache(
     release();
   }
 }
+
+
+export async function downloadToCache(
+  url: string,
+  timeout = 180000,
+  headers: Record<string, string> = {},
+  maxBytes = Number.POSITIVE_INFINITY,
+): Promise<string> {
+  return withAlyaKeyFallback(url, (keyedUrl) =>
+    downloadToCacheSingle(keyedUrl, timeout, headers, maxBytes),
+  );
+}
+
 
 function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0)
