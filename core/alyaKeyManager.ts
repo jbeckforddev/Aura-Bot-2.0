@@ -7,7 +7,8 @@ export function getAlyaApiKeys(): string[] {
     .split(",")
     .map((key) => key.trim())
     .filter(Boolean);
-  return [...new Set([DL_CONFIG.alya.API_KEY, ...configured].filter(Boolean))];
+  const primary = process.env.ALYA_API_KEY?.trim() || DL_CONFIG.alya.API_KEY;
+  return [...new Set([primary, ...configured].filter(Boolean))];
 }
 
 function isAlyaUrl(value: string): boolean {
