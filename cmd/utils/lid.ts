@@ -82,7 +82,7 @@ const randomTag = (): string => `${Date.now().toString(36)}${Math.random().toStr
 
 function splitJid(raw?: string | null): { user: string; server: string; kind: Kind } {
   const value = String(raw ?? "").trim();
-  if (!value.includes("@")) return { user: digits(value), server: "", kind: "unknown" };
+  if (!value.includes("@")) return { user: value.replace(/\s/g, ""), server: "", kind: "unknown" };
   const [left, server] = value.split("@");
   const user = left.split(":")[0];
   let kind: Kind = "unknown";
@@ -97,6 +97,7 @@ function splitJid(raw?: string | null): { user: string; server: string; kind: Ki
 
 const pnJid = (pn: string): string => `${digits(pn)}@s.whatsapp.net`;
 const lidJid = (lid: string): string => `${digits(lid)}@lid`;
+const isNumeric = (v: string): boolean => /^\d+$/.test(v);
 
 const plausiblePn = (v: string): boolean => {
   const d = digits(v);
@@ -153,11 +154,7 @@ interface Watcher {
 const WATCHERS: Watcher[] = [];
 
 function armWatcher(keys: string[], cb: Watcher["cb"]): Watcher {
-  const watcher: Watcher = {
-    keys: new Set(keys.map(digits).filter(Boolean)),
-    cb,
-    timer: null,
-  };
+  const watcher: Watcher = { keys: new Set(keys.map(digits).filter(Boolean)), cb, timer: null };
   WATCHERS.push(watcher);
   watcher.timer = setTimeout(() => {
     const i = WATCHERS.indexOf(watcher);
@@ -331,7 +328,7 @@ function installHooks(sock: any): void {
   });
 }
 
-/* ─────────────────────────── consulta cruda de grupo ─────────────────────────── */
+/* ─────────────────────────── grupo crudo ─────────────────────────── */
 
 function collectNodePairs(node: any, out: { lids: string[]; pns: string[] }): void {
   if (!node) return;
@@ -346,7 +343,7 @@ function collectNodePairs(node: any, out: { lids: string[]; pns: string[] }): vo
 }
 
 async function rawGroupQuery(sock: any, gjid: string): Promise<{ lids: string[]; pns: string[] }> {
-  const empty = { lids: [], pns: [] as string[] };
+  const empty = { lids: [] as string[], pns: [] as string[] };
   if (typeof sock?.query !== "function") return empty;
   try {
     const res = await sock.query({
@@ -354,7 +351,7 @@ async function rawGroupQuery(sock: any, gjid: string): Promise<{ lids: string[];
       attrs: { id: randomTag(), type: "get", xmlns: "w:gp2", to: gjid },
       content: [{ tag: "query", attrs: {} }],
     });
-    const out: { lids: string[]; pns: string[] } = { lids: [], pns: [] };
+    const out = { lids: [] as string[], pns: [] as string[] };
     collectNodePairs(res, out);
     return out;
   } catch {
@@ -362,53 +359,106 @@ async function rawGroupQuery(sock: any, gjid: string): Promise<{ lids: string[];
   }
 }
 
-async function groupScan(sock: any, targetLid: string, currentGroup?: string): Promise<{ pn: string; via: string } | null> {
-  const wanted = digits(targetLid);
+const MAX_GROUPS = 25;
+
+async function groupScan(
+  sock: any,
+  target: { lid?: string | null; username?: string | null },
+  currentGroup?: string
+): Promise<{ pn: string; via: string } | null> {
+  const wantedLid = digits(target.lid);
+  const wantedUser = (target.username || "").toLowerCase();
   const groups: string[] = [];
   if (currentGroup?.endsWith("@g.us")) groups.push(currentGroup);
+
   try {
     if (typeof sock?.groupFetchAllParticipating === "function") {
       const all = await sock.groupFetchAllParticipating();
-      for (const gjid of Object.keys(all || {})) if (!groups.includes(gjid)) groups.push(gjid);
+      for (const gjid of Object.keys(all || {})) {
+        if (!groups.includes(gjid)) groups.push(gjid);
+        if (groups.length >= MAX_GROUPS) break;
+      }
     }
   } catch {}
   if (!groups.length) return null;
 
   for (const gjid of groups) {
-    let lids: string[] = [];
-    let pns: string[] = [];
+    let md: any = null;
     try {
-      const md = await sock.groupMetadata(gjid);
+      md = await sock.groupMetadata(gjid);
       harvestMetadata(md);
+    } catch {
+      continue;
+    }
+
+    const participants: any[] = Array.isArray(md?.participants) ? md.participants : [];
+    let touched = false;
+
+    for (const p of participants) {
+      const pLid = digits(p?.lid || (splitJid(String(p?.id)).kind === "lid" ? p?.id : ""));
+      const pUser = String(p?.username || "").toLowerCase();
+      const hitLid = wantedLid && pLid && digits(pLid) === wantedLid;
+      const hitUser = wantedUser && pUser && pUser === wantedUser;
+      if (!hitLid && !hitUser) continue;
+      touched = true;
+      const directPn = digits(p?.phoneNumber || p?.phone_number || p?.pn);
+      if (plausiblePn(directPn)) return { pn: directPn, via: `participante del grupo ${gjid.split("@")[0]}` };
+      if (pLid) {
+        const cached = pnFor(pLid);
+        if (cached) return { pn: cached, via: `caché del grupo ${gjid.split("@")[0]}` };
+      }
+    }
+
+    if (touched && wantedLid) {
       const raw = await rawGroupQuery(sock, gjid);
-      lids = raw.lids;
-      pns = raw.pns;
-    } catch {}
-    if (!lids.length) continue;
-    if (!lids.some((l) => digits(l) === wanted)) continue;
-    const pn = pns.find((p) => plausiblePn(p));
-    if (pn) return { pn: digits(pn), via: `metadatos crudos del grupo ${gjid.split("@")[0]}` };
+      if (raw.lids.some((l) => digits(l) === wantedLid)) {
+        const pn = raw.pns.find((p) => plausiblePn(p));
+        if (pn) return { pn: digits(pn), via: `atributo crudo del grupo ${gjid.split("@")[0]}` };
+      }
+    }
   }
   return null;
 }
 
-/* ─────────────────────────── motores ─────────────────────────── */
+/* ─────────────────────────── progreso ─────────────────────────── */
 
-interface Hit {
-  pn?: string | null;
-  lid?: string | null;
-  via: string;
+type EngStatus = "pending" | "run" | "ok" | "err" | "miss" | "skip";
+
+interface EngineRow {
+  n: number;
+  label: string;
+  status: EngStatus;
+  note?: string;
 }
+
+const ICONS: Record<EngStatus, string> = {
+  pending: "•",
+  run: "⏳",
+  ok: "✅",
+  err: "⚠️",
+  miss: "➖",
+  skip: "⏭️",
+};
+
+const LABELS: Record<EngStatus, string> = {
+  pending: "en cola",
+  run: "trabajando",
+  ok: "RESULTADO",
+  err: "error",
+  miss: "sin resultado",
+  skip: "omitido",
+};
 
 export default {
   name: ["lid", "resolver", "realnum", "whois", "doxlid"],
   category: "utils",
-  description: "Resuelve el número real detrás de un LID con 18 motores en cascada y cosecha permanente de pares.",
+  description: "Resuelve el número real detrás de un LID con motores en cascada y progreso en vivo.",
   groupOnly: false,
   async run(ctx: CommandContext) {
     const { reply, react, db, msg, args, groupMeta, sock, from } = ctx;
     const dbAny: any = db;
     const sockAny: any = sock;
+    const startedAt = Date.now();
 
     installHooks(sockAny);
 
@@ -441,7 +491,7 @@ export default {
     }
 
     if (!rawInput) {
-      let needTarget = "Menciona, responde o pasa un LID / número.";
+      let needTarget = "Menciona, responde o pasa un LID / número / @usuario.";
       try {
         const key = t("lidNeedTarget");
         if (key && key !== "lidNeedTarget") needTarget = key;
@@ -453,52 +503,162 @@ export default {
     await react("🔎").catch(() => undefined);
 
     const input = splitJid(rawInput);
+    const username = input.user && !isNumeric(input.user) ? input.user : "";
     const inputId = digits(input.user);
     const inputIsLid = input.kind === "lid" || input.kind === "hosted.lid";
     const inputIsPn = input.kind === "pn" || input.kind === "hosted";
 
-    let lid: string | null = inputIsLid ? inputId : null;
+    let lid: string | null = inputIsLid && inputId ? inputId : null;
     let pn: string | null = inputIsPn && plausiblePn(inputId) ? inputId : null;
     let via = "entrada directa";
 
-    const attempts: string[] = [];
+    /* ── mensaje de progreso ── */
+    const rows: EngineRow[] = [];
+    let progressKey: any = null;
+    let progressOff = false;
+    let lastFlush = 0;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    let aborted = false;
 
-    const tryEngine = async (label: string, fn: () => Promise<Hit | null>): Promise<void> => {
-      if (pn && lid) return;
-      try {
-        const hit = await fn();
-        if (!hit) return;
-        const hitPn = digits(hit.pn);
-        const hitLid = digits(hit.lid);
-        if (!pn && plausiblePn(hitPn)) {
-          pn = hitPn;
-          via = hit.via;
+    const header = `🔎 *${fytBold("RESOLVIENDO LID")}*\n📥 \`${rawInput}\`${username ? `\n👤 usuario: \`${username}\`` : ""}`;
+
+    const render = (): string => {
+      const body = rows
+        .map((r) => `${r.n}. ${ICONS[r.status]} ${r.label}${r.note ? ` — _${r.note}_` : ""}`)
+        .join("\n");
+      return `${header}\n\n${body || "_iniciando…_"}\n\n⏱️ ${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
+    };
+
+    const flush = (immediate = false): void => {
+      if (progressOff || !progressKey) return;
+      const now = Date.now();
+      if (!immediate && now - lastFlush < 1200) {
+        if (!flushTimer) {
+          flushTimer = setTimeout(() => {
+            flushTimer = null;
+            flush(true);
+          }, 1200);
         }
-        if (!lid && plausibleLid(hitLid)) lid = hitLid;
-        if (pn && lid) remember(pn, lid, hit.via);
-        attempts.push(`✅ ${label}`);
-      } catch (err) {
-        attempts.push(`⚠️ ${label}: ${(err as Error)?.message?.slice(0, 40) || "fallo"}`);
+        return;
+      }
+      lastFlush = now;
+      try {
+        void sockAny.sendMessage(from, { text: render(), edit: progressKey }).catch(() => undefined);
+      } catch {
+        progressOff = true;
       }
     };
 
-    /* 1 — contexto del mensaje */
+    try {
+      const sent = await sockAny.sendMessage(from, { text: `${header}\n\n_iniciando…_` }, { quoted: msg as any });
+      progressKey = sent?.key ?? null;
+    } catch {
+      progressOff = true;
+    }
+
+    const addRow = (label: string): EngineRow => {
+      const row: EngineRow = { n: rows.length + 1, label, status: "pending" };
+      rows.push(row);
+      return row;
+    };
+
+    const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> =>
+      Promise.race([
+        p,
+        new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`timeout ${ms}ms`)), ms)),
+      ]);
+
+    const tryEngine = async (
+      label: string,
+      fn: () => Promise<{ pn?: string | null; lid?: string | null; via: string } | null>,
+      ms = 9000
+    ): Promise<void> => {
+      const row = addRow(label);
+      if (aborted || (pn && lid)) {
+        row.status = "skip";
+        flush();
+        return;
+      }
+      row.status = "run";
+      flush(true);
+      try {
+        const hit = await withTimeout(fn(), ms);
+        if (!hit) {
+          row.status = "miss";
+        } else {
+          const hitPn = digits(hit.pn);
+          const hitLid = digits(hit.lid);
+          let got = false;
+          if (!pn && plausiblePn(hitPn)) {
+            pn = hitPn;
+            via = hit.via;
+            got = true;
+          }
+          if (!lid && plausibleLid(hitLid)) {
+            lid = hitLid;
+            got = true;
+          }
+          if (pn && lid) remember(pn, lid, hit.via);
+          row.status = got ? "ok" : "miss";
+          if (got) row.note = hit.via;
+        }
+      } catch (err) {
+        row.status = "err";
+        row.note = ((err as Error)?.message || "fallo").slice(0, 42);
+      }
+      if (Date.now() - startedAt > 40_000) aborted = true;
+      flush();
+    };
+
+    /* ── 0: username → participante ── */
+    if (username) {
+      await tryEngine("usuario → participante", async () => {
+        if (Array.isArray(groupMeta?.participants)) {
+          const found = groupMeta.participants.find(
+            (p: any) => String(p?.username || "").toLowerCase() === username.toLowerCase()
+          );
+          if (found) {
+            const foundLid = digits(found?.lid || (splitJid(String(found?.id)).kind === "lid" ? found?.id : ""));
+            const foundPn = digits(found?.phoneNumber || found?.phone_number || found?.pn);
+            if (plausibleLid(foundLid) || plausiblePn(foundPn)) {
+              return { pn: foundPn || null, lid: foundLid || null, via: "usuario en el grupo actual" };
+            }
+          }
+        }
+        return null;
+      });
+    }
+
+    if (username) {
+      await tryEngine("onWhatsApp (usuario)", async () => {
+        if (typeof sockAny?.onWhatsApp !== "function") return null;
+        const res = await sockAny.onWhatsApp(username);
+        const first = Array.isArray(res) ? res[0] : null;
+        const k = splitJid(String(first?.jid || ""));
+        if (k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid: digits(first?.lid) || null, via: "onWhatsApp usuario" };
+        return null;
+      });
+    }
+
+    /* ── 1: contexto del mensaje ── */
     await tryEngine("contexto del mensaje", async () => {
       const candidates = [
         contextInfo?.participantAlt,
         contextInfo?.remoteJidAlt,
         (msg as any)?.key?.remoteJidAlt,
         (msg as any)?.key?.participantAlt,
-      ].filter(Boolean).map(String);
+      ]
+        .filter(Boolean)
+        .map(String);
       for (const candidate of candidates) {
         const k = splitJid(candidate);
-        if (inputIsLid && k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid: inputId, via: "contextInfo (alt)" };
-        if (inputIsPn && k.kind === "lid" && plausibleLid(k.user)) return { pn: inputId, lid: k.user, via: "contextInfo (alt)" };
+        if (k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid: lid || inputId || null, via: "contextInfo alt" };
+        if (k.kind === "lid" && plausibleLid(k.user)) return { pn: null, lid: k.user, via: "contextInfo alt" };
       }
       return null;
     });
 
-    /* 2 — caché de memoria */
+    /* ── 2: caché ── */
     await tryEngine("caché en memoria", async () => {
       if (lid) {
         const found = pnFor(lid);
@@ -511,7 +671,7 @@ export default {
       return null;
     });
 
-    /* 3 — AuraDB */
+    /* ── 3: AuraDB ── */
     await tryEngine("AuraDB", async () => {
       if (typeof dbAny?.getUser !== "function") return null;
       const record =
@@ -521,10 +681,11 @@ export default {
       const recLid = digits(record?.lid || record?.lidJid);
       const recPn = digits(record?.phoneNumber || record?.number || record?.pn);
       if (plausiblePn(recPn) && plausibleLid(recLid)) return { pn: recPn, lid: recLid, via: "AuraDB" };
+      if (plausiblePn(recPn)) return { pn: recPn, lid, via: "AuraDB" };
       return null;
     });
 
-    /* 4 — almacén authState lid-mapping (ambas direcciones) */
+    /* ── 4: authState lid-mapping ── */
     await tryEngine("almacén lid-mapping", async () => {
       const store = sockAny?.authState?.keys;
       if (!store?.get) return null;
@@ -534,17 +695,17 @@ export default {
         if (plausiblePn(value)) return { pn: value, lid, via: "authState lid-mapping" };
         const reverse = await store.get("lid-mapping", [`${lid}_reverse`]);
         const revValue = digits(reverse?.[`${lid}_reverse`]);
-        if (plausiblePn(revValue)) return { pn: revValue, lid, via: "authState lid-mapping (reverse)" };
+        if (plausiblePn(revValue)) return { pn: revValue, lid, via: "authState lid-mapping reverse" };
       }
       if (pn) {
         const reverse = await store.get("lid-mapping", [`${pn}_reverse`]);
         const value = digits(reverse?.[`${pn}_reverse`]);
-        if (plausibleLid(value)) return { pn, lid: value, via: "authState lid-mapping (reverse)" };
+        if (plausibleLid(value)) return { pn, lid: value, via: "authState lid-mapping reverse" };
       }
       return null;
     });
 
-    /* 5 — repositorio Signal */
+    /* ── 5: repositorio Signal ── */
     await tryEngine("repositorio Signal", async () => {
       const repo = sockAny?.signalRepository?.lidMapping;
       if (!repo) return null;
@@ -569,7 +730,7 @@ export default {
       return null;
     });
 
-    /* 6 — USync crudo con protocolo lid */
+    /* ── 6: USync crudo ── */
     await tryEngine("USync crudo (lid)", async () => {
       if (!lid || typeof sockAny?.query !== "function") return null;
       const res = await sockAny.query({
@@ -580,11 +741,7 @@ export default {
             tag: "usync",
             attrs: { context: "message", sid: randomTag(), mode: "query", last: "true", index: "0" },
             content: [
-              {
-                tag: "query",
-                attrs: {},
-                content: [{ tag: "lid", attrs: {} }, { tag: "contact", attrs: {} }, { tag: "device", attrs: {} }],
-              },
+              { tag: "query", attrs: {}, content: [{ tag: "lid", attrs: {} }, { tag: "contact", attrs: {} }, { tag: "device", attrs: {} }] },
               {
                 tag: "list",
                 attrs: {},
@@ -600,14 +757,14 @@ export default {
           },
         ],
       });
-      const out: { lids: string[]; pns: string[] } = { lids: [], pns: [] };
+      const out = { lids: [] as string[], pns: [] as string[] };
       collectNodePairs(res, out);
       const found = out.pns.find((p) => plausiblePn(p));
       if (found) return { pn: digits(found), lid, via: "USync lid crudo" };
       return null;
-    });
+    }, 12_000);
 
-    /* 7 — lista de dispositivos USync */
+    /* ── 7: USync dispositivos ── */
     await tryEngine("USync dispositivos", async () => {
       if (!lid || typeof sockAny?.getUSyncDevices !== "function") return null;
       const devices = await sockAny.getUSyncDevices([lidJid(lid)], false, true);
@@ -616,9 +773,9 @@ export default {
         if (k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid, via: "USync getUSyncDevices" };
       }
       return null;
-    });
+    }, 12_000);
 
-    /* 8 — onWhatsApp sobre el LID */
+    /* ── 8: onWhatsApp LID ── */
     await tryEngine("onWhatsApp (LID)", async () => {
       if (!lid || typeof sockAny?.onWhatsApp !== "function") return null;
       for (const target of [lidJid(lid), digits(lid), `${digits(lid)}@s.whatsapp.net`]) {
@@ -628,13 +785,13 @@ export default {
           const k = splitJid(String(first?.jid || ""));
           if (k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid, via: "onWhatsApp sobre LID" };
           const altLid = digits(first?.lid);
-          if (plausibleLid(altLid)) return { pn: null, lid: altLid, via: "onWhatsApp (lid)" };
+          if (plausibleLid(altLid)) return { pn: null, lid: altLid, via: "onWhatsApp lid" };
         } catch {}
       }
       return null;
     });
 
-    /* 9 — onWhatsApp confirmando un PN candidato */
+    /* ── 9: onWhatsApp PN ── */
     await tryEngine("onWhatsApp (PN)", async () => {
       if (!pn || typeof sockAny?.onWhatsApp !== "function") return null;
       const res = await sockAny.onWhatsApp(pnJid(pn));
@@ -647,7 +804,7 @@ export default {
       return null;
     });
 
-    /* 10 — perfil business (wid) */
+    /* ── 10: business wid ── */
     await tryEngine("perfil business (wid)", async () => {
       if (!lid || typeof sockAny?.getBusinessProfile !== "function") return null;
       const profile = await sockAny.getBusinessProfile(lidJid(lid));
@@ -656,7 +813,7 @@ export default {
       return null;
     });
 
-    /* 11 — fetchStatus */
+    /* ── 11: fetchStatus ── */
     await tryEngine("fetchStatus", async () => {
       if (!lid || typeof sockAny?.fetchStatus !== "function") return null;
       const status = await sockAny.fetchStatus(lidJid(lid));
@@ -668,30 +825,30 @@ export default {
       return null;
     });
 
-    /* 12 — metadatos del grupo actual */
+    /* ── 12: metadatos del grupo actual ── */
     await tryEngine("metadatos del grupo actual", async () => {
-      if (!lid) return null;
       if (groupMeta) harvestMetadata(groupMeta);
-      const found = pnFor(lid);
-      if (found) return { pn: found, lid, via: "metadatos del grupo actual" };
-      if (from?.endsWith("@g.us")) {
-        const scan = await groupScan(sockAny, lid, from);
-        if (scan) return { pn: scan.pn, lid, via: scan.via };
+      if (lid) {
+        const cached = pnFor(lid);
+        if (cached) return { pn: cached, lid, via: "metadatos del grupo actual" };
+      }
+      if (from?.endsWith("@g.us") && (lid || username)) {
+        const scan = await groupScan(sockAny, { lid, username }, from);
+        if (scan) return { pn: scan.pn, lid: lid || null, via: scan.via };
       }
       return null;
-    });
+    }, 18_000);
 
-    /* 13 — barrido de todos los grupos */
-    if (deep || !pn) {
-      await tryEngine("barrido de todos los grupos", async () => {
-        if (!lid) return null;
-        const scan = await groupScan(sockAny, lid, from);
-        if (scan) return { pn: scan.pn, lid, via: scan.via };
+    /* ── 13: barrido de grupos ── */
+    if (deep) {
+      await tryEngine("barrido de grupos", async () => {
+        const scan = await groupScan(sockAny, { lid, username }, from);
+        if (scan) return { pn: scan.pn, lid: lid || null, via: scan.via };
         return null;
-      });
+      }, 25_000);
     }
 
-    /* 14 — almacén de contactos */
+    /* ── 14: almacén de contactos ── */
     await tryEngine("almacén de contactos", async () => {
       if (!lid) return null;
       const store = sockAny?.store;
@@ -703,30 +860,29 @@ export default {
       return null;
     });
 
-    /* 15 — sondeo de presencia */
+    /* ── 15: presencia ── */
     await tryEngine("sondeo de presencia", async () => {
       if (!lid || typeof sockAny?.presenceSubscribe !== "function") return null;
       await sockAny.presenceSubscribe(lidJid(lid));
-      for (let i = 0; i < 6; i++) {
-        await new Promise((r) => setTimeout(r, 700));
+      for (let i = 0; i < 5; i++) {
+        await new Promise((r) => setTimeout(r, 600));
         const found = pnFor(lid);
-        if (found) return { pn: found, lid, via: "sondeo de presencia" };
+        if (found) return { pn: found, lid, via: "presencia" };
       }
       return null;
-    });
+    }, 8000);
 
-    /* 16 — sondeo por envío (remoteJidAlt) */
-    if (deep && !pn) {
+    /* ── 16: sondeo por envío ── */
+    if (deep && !pn && lid) {
       await tryEngine("sondeo por envío", async () => {
-        if (!lid) return null;
         const sent = await sockAny.sendMessage(lidJid(lid), { text: "🔎" });
         const k = splitJid(String(sent?.key?.remoteJidAlt || ""));
         if (k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid, via: "remoteJidAlt del envío" };
         return null;
-      });
+      }, 12_000);
     }
 
-    /* 17 — PhoneNumberShare forzado */
+    /* ── 17: PhoneNumberShare ── */
     let watchArmed = false;
     if (force && !pn) {
       const watchKeys = [lid, inputId].filter(Boolean) as string[];
@@ -751,7 +907,7 @@ export default {
         const k = splitJid(String(sent?.key?.remoteJidAlt || ""));
         if (k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid, via: "requestPhoneNumber" };
         return null;
-      });
+      }, 12_000);
     }
 
     /* ── persistencia ── */
@@ -762,7 +918,7 @@ export default {
       } catch {}
     }
 
-    /* ── metadatos de perfil ── */
+    /* ── perfil ── */
     const queryJid = pn ? pnJid(pn) : lid ? lidJid(lid) : rawInput;
     const [statusResult, ppUrl, bizProfile] = await Promise.all([
       typeof sockAny?.fetchStatus === "function"
@@ -776,13 +932,14 @@ export default {
         : Promise.resolve(null),
     ]);
 
-    /* ── datos locales ── */
+    /* ── locales ── */
     let groupParticipantData: any = null;
     if (Array.isArray(groupMeta?.participants)) {
       groupParticipantData =
         groupMeta.participants.find((p: any) => {
           const id = digits(p?.id);
-          return (lid && id === digits(lid)) || (pn && id === digits(pn));
+          const uname = String(p?.username || "").toLowerCase();
+          return (lid && id === digits(lid)) || (pn && id === digits(pn)) || (username && uname === username);
         }) || null;
     }
 
@@ -799,8 +956,7 @@ export default {
         const gData = dbAny.getGroup(from);
         if (Array.isArray(gData?.mutedUsers)) {
           isMuted = Boolean(
-            (pn && gData.mutedUsers.includes(pnJid(pn))) ||
-            (lid && gData.mutedUsers.includes(lidJid(lid)))
+            (pn && gData.mutedUsers.includes(pnJid(pn))) || (lid && gData.mutedUsers.includes(lidJid(lid)))
           );
         }
       } catch {}
@@ -817,9 +973,7 @@ export default {
     if (typeof dbAny?.getUser === "function") {
       try {
         dbUserRecord =
-          (pn && dbAny.getUser(pnJid(pn))) ||
-          (lid && dbAny.getUser(lidJid(lid))) ||
-          dbAny.getUser(rawInput);
+          (pn && dbAny.getUser(pnJid(pn))) || (lid && dbAny.getUser(lidJid(lid))) || dbAny.getUser(rawInput);
       } catch {}
     }
 
@@ -834,83 +988,111 @@ export default {
     const country = pn ? detectCountry(pn) : null;
     const formattedPhone = pn && country ? formatInternationalPhone(pn, country.info?.code) : "";
 
+    /* ── reporte final (sobrescribe el progreso) ── */
     const lines: string[] = [
-      `🔎 *${fytBold("INSPECCIÓN AVANZADA @usuario / LID")}*`,
+      `${pn ? "✅" : "⚠️"} *${fytBold(pn ? "NÚMERO RESUELTO" : "RESOLUCIÓN INCOMPLETA")}*`,
       ``,
-      `╭─〔 🛰️ *DATOS DE RASTREO* 〕`,
+      `╭─〔 🛰️ *RASTREO* 〕`,
       `┃ 📥 *Entrada:* \`${rawInput}\``,
-      `┃ 🧩 *Servidor origen:* \`${input.server || "sin servidor"}\``,
-      `┃ 🎯 *Vía de captura:* ${origin}`,
-      `┃ 🔓 *Motor de resolución:* ${pn ? via : "—"}`,
+      ...(username ? [`┃ 👤 *Usuario:* \`${username}\``] : []),
+      `┃ 🧩 *Servidor:* \`${input.server || "sin servidor"}\``,
+      `┃ 🎯 *Captura:* ${origin}`,
+      `┃ 🔓 *Motor ganador:* ${pn ? via : "—"}`,
+      `┃ ⏱️ *Duración:* ${((Date.now() - startedAt) / 1000).toFixed(1)}s`,
       `╰─────────────────────`,
       ``,
-      `╭─〔 📱 *IDENTIDAD DE RED* 〕`,
-      `┃ 👤 *Nombre (PushName):* ${pushName}`,
-      `┃ 📱 *Número real:* ${pn ? `\`${pn}\`` : "`❌ NO RESUELTO`"}`,
+      `╭─〔 📱 *IDENTIDAD* 〕`,
+      `┃ 👤 *Nombre:* ${pushName}`,
+      `┃ 📱 *Número:* ${pn ? `\`${pn}\`` : "`❌ NO RESUELTO`"}`,
       `┃ ☎️ *Formato:* ${pn ? `\`${formattedPhone}\`` : "`—`"}`,
-      `┃ 🔢 *JID completo:* \`${pn ? pnJid(pn) : "No resuelto"}\``,
-      `┃ 🆔 *LID asignado:* \`${lid ? lidJid(lid) : "No detectado"}\``,
-      `┃ 🔑 *ID numérico LID:* \`${lid || "N/A"}\``,
-      `┃ 🌐 *Activo en WhatsApp:* ${pn ? "✅ Sí (confirmado)" : "⚠️ Sin confirmar"}`,
-      ...(pn ? [`┃ 🔗 *Enlace directo:* https://wa.me/${pn}`] : []),
+      `┃ 🔢 *JID:* \`${pn ? pnJid(pn) : "No resuelto"}\``,
+      `┃ 🆔 *LID:* \`${lid ? lidJid(lid) : "No detectado"}\``,
+      `┃ 🔑 *ID LID:* \`${lid || "N/A"}\``,
+      ...(pn ? [`┃ 🔗 *Enlace:* https://wa.me/${pn}`] : []),
       `╰─────────────────────`,
     ];
 
     if (pn && country) {
       lines.push(
         ``,
-        `╭─〔 🌍 *GEOLOCALIZACIÓN TELEFÓNICA* 〕`,
+        `╭─〔 🌍 *GEO TELEFÓNICA* 〕`,
         `┃ 🏳️ *País:* ${country.info ? `${country.info.flag} ${country.info.name}` : "Desconocido"}`,
         `┃ 📞 *Código:* ${country.info ? `+${country.info.code}` : "N/A"}`,
-        `┃ 🔢 *Número local:* ${country.localNumber || "N/A"}`,
+        `┃ 🔢 *Local:* ${country.localNumber || "N/A"}`,
         `┃ 🕒 *Hora local:* ${country.localTime}`,
-        `┃ 🗺️ *Zona horaria:* ${country.info?.tz || "Desconocida"}`,
+        `┃ 🗺️ *Zona:* ${country.info?.tz || "Desconocida"}`,
         `╰─────────────────────`
       );
     }
 
     lines.push(
       ``,
-      `╭─〔 🗂️ *REGISTROS LOCALES* 〕`,
-      `┃ 🧾 *En AuraDB:* ${dbUserRecord ? "✅ Registrado" : "❌ No registrado"}`,
-      `┃ 🎭 *Rol en grupo:* ${groupRole}`,
-      `┃ 🔇 *Silenciado aquí:* ${isMuted ? "✅ Sí" : "❌ No"}`,
-      `┃ 🤖 *Bot registrado:* ${botRecord ? "✅ Sí" : "❌ No"}`,
+      `╭─〔 🗂️ *LOCAL* 〕`,
+      `┃ 🧾 *AuraDB:* ${dbUserRecord ? "✅ Registrado" : "❌ No"}`,
+      `┃ 🎭 *Rol:* ${groupRole}`,
+      `┃ 🔇 *Silenciado:* ${isMuted ? "✅ Sí" : "❌ No"}`,
+      `┃ 🤖 *Bot:* ${botRecord ? "✅ Sí" : "❌ No"}`,
       `╰─────────────────────`
     );
 
-    const statusText = statusResult?.status ?? statusResult?.setAt?.toString?.() ?? null;
+    const statusText = statusResult?.status ?? null;
     if (withBio && statusText) {
-      lines.push(``, `╭─〔 📝 *ESTADO / BIO* 〕`, `┃ ${String(statusText).slice(0, 300)}`, `╰─────────────────────`);
+      lines.push(``, `╭─〔 📝 *BIO* 〕`, `┃ ${String(statusText).slice(0, 300)}`, `╰─────────────────────`);
     }
 
-    if (ppUrl) lines.push(``, `🖼️ *Foto de perfil:* ${ppUrl}`);
+    if (ppUrl) lines.push(``, `🖼️ *Foto:* ${ppUrl}`);
     if (bizProfile?.description || bizProfile?.category) {
       lines.push(
         ``,
-        `╭─〔 💼 *PERFIL BUSINESS* 〕`,
+        `╭─〔 💼 *BUSINESS* 〕`,
         ...(bizProfile.category ? [`┃ 🏷️ *Categoría:* ${bizProfile.category}`] : []),
-        ...(bizProfile.description ? [`┃ 📝 *Descripción:* ${String(bizProfile.description).slice(0, 200)}`] : []),
+        ...(bizProfile.description ? [`┃ 📝 *Desc:* ${String(bizProfile.description).slice(0, 200)}`] : []),
         `╰─────────────────────`
       );
     }
 
+    const okCount = rows.filter((r) => r.status === "ok").length;
+    const missCount = rows.filter((r) => r.status === "miss").length;
+    const errCount = rows.filter((r) => r.status === "err").length;
+    const skipCount = rows.filter((r) => r.status === "skip").length;
+
+    lines.push(
+      ``,
+      `╭─〔 🧪 *MOTORES EJECUTADOS* 〕`,
+      `┃ ✅ ${okCount} con resultado · ➖ ${missCount} sin resultado`,
+      `┃ ⚠️ ${errCount} con error · ⏭️ ${skipCount} omitidos`,
+      `┃`,
+      ...rows.map(
+        (r) => `┃ ${r.n}. ${ICONS[r.status]} ${r.label}${r.note ? ` — _${r.note}_` : ""}`
+      ),
+      `╰─────────────────────`
+    );
+
     if (!pn) {
       lines.push(
         ``,
-        `╭─〔 🧪 *DIAGNÓSTICO* 〕`,
-        ...(attempts.length ? attempts.slice(-14).map((a) => `┃ ${a}`) : ["┃ Sin motores ejecutados"]),
-        `╰─────────────────────`,
-        ``,
-        `💡 Prueba \`lid --forcar ${lid ? lidJid(lid) : rawInput}\` para pedir el número y quedarme escuchando 120 s.`,
-        watchArmed ? `👂 *Escucha activa:* sí, te aviso en cuanto llegue.` : ``
+        `💡 \`lid --forcar ${lid ? lidJid(lid) : rawInput}\` pide el número y escucho 120 s.`,
+        watchArmed ? `👂 *Escucha activa:* sí. Te aviso aquí en cuanto llegue.` : ``
       );
     }
 
     if (pn) await react("✅").catch(() => undefined);
     else await react("⚠️").catch(() => undefined);
 
+    const finalText = lines.filter(Boolean).join("\n");
     const mentions = [pn ? pnJid(pn) : "", lid ? lidJid(lid) : ""].filter(Boolean);
-    return reply(lines.join("\n"), { mentions });
+
+    if (progressKey && !progressOff) {
+      try {
+        await sockAny.sendMessage(from, { text: finalText, edit: progressKey });
+        return;
+      } catch {}
+    }
+
+    try {
+      return await reply(finalText, { mentions });
+    } catch {
+      return await reply(finalText);
+    }
   },
 };
