@@ -1,5 +1,6 @@
 import { DL_CONFIG } from "../../config.ts";
 import { fetch } from "undici";
+import { withAlyaKeyFallback } from "../../core/alyaKeyManager.ts";
 
 interface YouTubeMetaData {
     id: string;
@@ -228,31 +229,14 @@ async function getAudio(url: string): Promise<AudioDownload> {
     const signal = AbortSignal.any([winner.signal, AbortSignal.timeout(30000)]);
     const fetchAudio = async (apiUrl: string) => {
         try {
-            const res = await fetch(apiUrl, {
-                signal,
-                headers: {
-                    "User-Agent": UA,
-                    "Accept-Language": "es-ES,es;q=0.9",
-                },
-            });
-            if (!res.ok) {
-                await res.body?.cancel().catch(() => {});
-                throw new Error(`HTTP error! status: ${res.status}`);
-            }
+            return await withAlyaKeyFallback(apiUrl, async (keyedUrl) => {
+            const res = await fetch(keyedUrl, { signal, headers: { "User-Agent": UA, "Accept-Language": "es-ES,es;q=0.9" } });
+            if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new Error(`HTTP error! status: ${res.status}`); }
             const data = (await res.json()) as AudioDownload;
             const audioUrl = data.data?.dl || data.data?.download || data.result?.mp3;
-            if (!data.status || typeof audioUrl !== "string") {
-                throw new Error(`API error: ${data.message || "No audio URL in response"}`);
-            }
-            return {
-                ...data,
-                data: {
-                    ...data.data,
-                    ...data.result,
-                    dl: audioUrl,
-                    size: data.data?.size ?? data.result?.size ?? data.size,
-                },
-            };
+            if (!data.status || typeof audioUrl !== "string") throw new Error(`API error: ${data.message || "No audio URL in response"}`);
+            return { ...data, data: { ...data.data, ...data.result, dl: audioUrl, size: data.data?.size ?? data.result?.size ?? data.size } };
+        });
         } catch (error) {
             throw new Error(`Error fetching audio from ${new URL(apiUrl).pathname}: ${error}`, { cause: error });
         }
