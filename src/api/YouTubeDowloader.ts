@@ -106,11 +106,12 @@ async function getAlyaCoreAudio(link: string): Promise<AlyaCoreData & { dl: stri
         const payload = await withAlyaKeyFallback(endpoint, async (keyedUrl) => {
           const response = await fetch(keyedUrl, { signal });
           if (!response.ok) throw new Error(`AlyaCore respondió HTTP ${response.status}`);
-          const data = (await response.json()) as { status?: boolean; data?: AlyaCoreData };
-          if (data.status !== true || typeof data.data?.dl !== "string") throw new Error("AlyaCore no devolvió un enlace de descarga");
-          return data;
+          return (await response.json()) as { status?: boolean; data?: AlyaCoreData; message?: string; error?: string };
         });
         const downloadUrl = payload.data?.dl;
+        if (payload.status !== true || typeof downloadUrl !== "string") {
+          throw new Error(payload.message || payload.error || "AlyaCore no devolvió un enlace de descarga");
+        }
 
         let parsedUrl: URL;
         try {
