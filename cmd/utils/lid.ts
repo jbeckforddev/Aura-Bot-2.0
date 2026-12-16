@@ -1,8 +1,11 @@
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { CommandContext } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { t } from "../../src/langs/index.ts";
+import { GROUP_METADATA_CACHE } from "../../handler.ts";
+import { getActiveSubBots } from "../../connection/subbotManager.ts";
+import { getActivePremBots } from "../../connection/premBotManager.ts";
 
 interface CountryInfo {
   code: string;
@@ -75,11 +78,9 @@ function formatInternationalPhone(phone: string, code?: string): string {
   return `+${code} ${rest}`;
 }
 
-/* ─────────────────────────── JID utils ─────────────────────────── */
-
 type Kind = "pn" | "lid" | "hosted" | "hosted.lid" | "group" | "newsletter" | "unknown";
 
-const digits = (v?: string | null): string => String(v ?? "").replace(/\D/g, "");
+const digits = (v?: string | null): string => String(v ?? "").split("@")[0].split(":")[0].replace(/\D/g, "");
 const randomTag = (): string => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const isNumeric = (v: string): boolean => /^\d+$/.test(v);
 
@@ -102,14 +103,12 @@ const pnJid = (pn: string): string => `${digits(pn)}@s.whatsapp.net`;
 const lidJid = (lid: string): string => `${digits(lid)}@lid`;
 const plausiblePn = (v: string): boolean => {
   const d = digits(v);
-  return d.length >= 10 && d.length <= 13;
+  return d.length >= 8 && d.length <= 15;
 };
 const plausibleLid = (v: string): boolean => {
   const d = digits(v);
-  return d.length >= 13 && d.length <= 17;
+  return d.length >= 13 && d.length <= 18;
 };
-
-/* ─────────────────────────── caché ─────────────────────────── */
 
 interface Pair {
   pn: string;
@@ -118,16 +117,79 @@ interface Pair {
   at: number;
 }
 
-const MAX_PAIRS = 8000;
-const PAIRS: Pair[] = [];
-const BY_PN = new Map<string, string>();
-const BY_LID = new Map<string, string>();
+interface Watcher {
+  keys: Set<string>;
+  cb: (hit: { pn: string; lid?: string; via: string }) => void;
+  timer: ReturnType<typeof setTimeout> | null;
+}
+
+const PERSIST_PATH = join(process.cwd(), "data", "lid_map.json");
+const MAX_PAIRS = 25_000;
+
+const gLid = globalThis as unknown as {
+  __auraLidPairs?: Pair[];
+  __auraLidByPn?: Map<string, string>;
+  __auraLidByLid?: Map<string, string>;
+  __auraLidWatchers?: Watcher[];
+  __auraLidHooked?: WeakSet<object>;
+  __auraLidBooted?: boolean;
+  __auraLidSaveTimer?: ReturnType<typeof setTimeout> | null;
+  __auraLidScanInterval?: ReturnType<typeof setInterval>;
+};
+
+const PAIRS: Pair[] = (gLid.__auraLidPairs ??= []);
+const BY_PN: Map<string, string> = (gLid.__auraLidByPn ??= new Map());
+const BY_LID: Map<string, string> = (gLid.__auraLidByLid ??= new Map());
+const WATCHERS: Watcher[] = (gLid.__auraLidWatchers ??= []);
+const HOOKED: WeakSet<object> = (gLid.__auraLidHooked ??= new WeakSet());
+
+function schedulePersist(): void {
+  if (gLid.__auraLidSaveTimer) return;
+  gLid.__auraLidSaveTimer = setTimeout(() => {
+    gLid.__auraLidSaveTimer = null;
+    try {
+      mkdirSync(dirname(PERSIST_PATH), { recursive: true });
+      const dump: Record<string, { pn: string; via: string; at: number }> = {};
+      for (const pair of PAIRS) {
+        dump[pair.lid] = { pn: pair.pn, via: pair.via, at: pair.at };
+      }
+      writeFileSync(PERSIST_PATH, JSON.stringify(dump), "utf8");
+    } catch {}
+  }, 2000);
+  gLid.__auraLidSaveTimer.unref?.();
+}
+
+function loadPersistentMap(): void {
+  try {
+    if (!existsSync(PERSIST_PATH)) return;
+    const raw = JSON.parse(readFileSync(PERSIST_PATH, "utf8")) as Record<
+      string,
+      { pn?: string; via?: string; at?: number } | string
+    >;
+    if (!raw || typeof raw !== "object") return;
+    for (const [lidKey, entry] of Object.entries(raw)) {
+      const p = typeof entry === "string" ? digits(entry) : digits(entry?.pn);
+      const l = digits(lidKey);
+      if (!plausiblePn(p) || !plausibleLid(l)) continue;
+      if (BY_LID.get(l) === p) continue;
+      BY_LID.set(l, p);
+      BY_PN.set(p, l);
+      PAIRS.push({
+        pn: p,
+        lid: l,
+        via: typeof entry === "string" ? "mapa persistente" : String(entry?.via || "mapa persistente"),
+        at: typeof entry === "string" ? Date.now() : Number(entry?.at || Date.now()),
+      });
+    }
+  } catch {}
+}
 
 function remember(pn?: string | null, lid?: string | null, via = "desconocido"): void {
   const p = digits(pn);
   const l = digits(lid);
   if (!plausiblePn(p) || !plausibleLid(l)) return;
-  if (BY_LID.get(l) === p) return;
+  if (p === l) return;
+  if (BY_LID.get(l) === p && BY_PN.get(p) === l) return;
   BY_LID.set(l, p);
   BY_PN.set(p, l);
   PAIRS.push({ pn: p, lid: l, via, at: Date.now() });
@@ -138,52 +200,89 @@ function remember(pn?: string | null, lid?: string | null, via = "desconocido"):
       if (BY_PN.get(old.pn) === old.lid) BY_PN.delete(old.pn);
     }
   }
+  schedulePersist();
 }
 
 const pnFor = (lid: string): string | null => BY_LID.get(digits(lid)) ?? null;
 const lidFor = (pn: string): string | null => BY_PN.get(digits(pn)) ?? null;
 
-/* ─────────────────────────── archivos de sesión ─────────────────────────── */
+function isSocketAlive(sock: any): boolean {
+  if (!sock || typeof sock !== "object" || sock.isClosed || sock.isClosing || !sock.user?.id) {
+    return false;
+  }
+  const ws = sock.ws;
+  if (!ws) return true;
+  if (typeof ws.isOpen === "boolean") return ws.isOpen;
+  if (typeof ws.readyState === "number") return ws.readyState === 1;
+  if (typeof ws.socket?.readyState === "number") return ws.socket.readyState === 1;
+  return true;
+}
+
+function collectAllSockets(currentSock?: any): any[] {
+  const ga = globalThis as Record<string, any>;
+  const list: any[] = [
+    currentSock,
+    ga.mainSocket,
+    ga.mainSock,
+    ga.sock,
+    ga.__auraWebPanel?.mainSock,
+  ];
+  try {
+    list.push(...(getActivePremBots?.() || []));
+  } catch {}
+  try {
+    list.push(...(getActiveSubBots?.() || []));
+  } catch {}
+
+  const out: any[] = [];
+  const seen = new Set<object>();
+  for (const item of list) {
+    const s = item?.sock ?? item;
+    if (!s || typeof s !== "object" || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  return out;
+}
 
 const AUTH_CANDIDATES = [
   "session", "sessions", "auth", "auth_info", "auth_info_baileys", "baileys_auth_info",
   "data/session", "db/session", "storage/session", "store/session", "whatsapp/session", "sessao",
+  "subbots", "prembots", "data/subbots", "data/prembots", "sessions/subbots", "sessions/prembots",
 ];
 
-let authDirsCache: string[] | null = null;
-let authLoaded = false;
+let lastAuthLoadAt = 0;
 
-function authDirs(): string[] {
-  if (authDirsCache) return authDirsCache;
-  const found: string[] = [];
+function loadAuthPairs(forceRefresh = false): number {
+  const now = Date.now();
+  if (!forceRefresh && now - lastAuthLoadAt < 20_000) return 0;
+  lastAuthLoadAt = now;
+
+  const dirs = new Set<string>();
   const env = process.env.SESSION_DIR || process.env.AUTH_DIR || process.env.AUTH_FOLDER;
-  if (env) {
-    try {
-      if (existsSync(env)) found.push(env);
-    } catch {}
-  }
+  if (env && existsSync(env)) dirs.add(env);
+
   for (const candidate of AUTH_CANDIDATES) {
     try {
-      if (existsSync(candidate)) found.push(candidate);
+      if (!existsSync(candidate)) continue;
+      dirs.add(candidate);
+      for (const sub of readdirSync(candidate, { withFileTypes: true })) {
+        if (sub.isDirectory()) dirs.add(join(candidate, sub.name));
+      }
     } catch {}
   }
+
   try {
     for (const entry of readdirSync(process.cwd(), { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
       try {
-        if (existsSync(join(entry.name, "creds.json"))) found.push(entry.name);
+        if (existsSync(join(entry.name, "creds.json"))) dirs.add(entry.name);
       } catch {}
     }
   } catch {}
-  authDirsCache = [...new Set(found)];
-  return authDirsCache;
-}
 
-function loadAuthPairs(): number {
-  if (authLoaded) return 0;
-  authLoaded = true;
   let count = 0;
-  for (const dir of authDirs()) {
+  for (const dir of dirs) {
     let files: string[] = [];
     try {
       files = readdirSync(dir);
@@ -201,23 +300,17 @@ function loadAuthPairs(): number {
       }
       if (typeof value !== "string") continue;
       const before = PAIRS.length;
-      if (raw.endsWith("_reverse")) remember(value, raw.slice(0, -"_reverse".length), "archivo lid-mapping");
-      else remember(value, raw, "archivo lid-mapping");
+      if (raw.endsWith("_reverse")) {
+        const lidKey = raw.slice(0, -"_reverse".length);
+        remember(value, lidKey, "archivo lid-mapping reverse");
+      } else {
+        remember(raw, value, "archivo lid-mapping");
+      }
       if (PAIRS.length > before) count++;
     }
   }
   return count;
 }
-
-/* ─────────────────────────── watchers ─────────────────────────── */
-
-interface Watcher {
-  keys: Set<string>;
-  cb: (hit: { pn: string; lid?: string; via: string }) => void;
-  timer: ReturnType<typeof setTimeout> | null;
-}
-
-const WATCHERS: Watcher[] = [];
 
 function armWatcher(keys: string[], cb: Watcher["cb"]): Watcher {
   const watcher: Watcher = { keys: new Set(keys.map(digits).filter(Boolean)), cb, timer: null };
@@ -225,7 +318,8 @@ function armWatcher(keys: string[], cb: Watcher["cb"]): Watcher {
   watcher.timer = setTimeout(() => {
     const i = WATCHERS.indexOf(watcher);
     if (i >= 0) WATCHERS.splice(i, 1);
-  }, 180_000);
+  }, 300_000);
+  watcher.timer.unref?.();
   return watcher;
 }
 
@@ -236,15 +330,14 @@ function fireWatchers(pn?: string | null, lid?: string | null, via = ""): void {
   for (const watcher of [...WATCHERS]) {
     const match = (p && watcher.keys.has(p)) || (l && watcher.keys.has(l));
     if (!match) continue;
+    if (watcher.timer) clearTimeout(watcher.timer);
+    const i = WATCHERS.indexOf(watcher);
+    if (i >= 0) WATCHERS.splice(i, 1);
     try {
       watcher.cb({ pn: p, lid: l || undefined, via });
     } catch {}
   }
 }
-
-/* ─────────────────────────── cosechadores ─────────────────────────── */
-
-const HOOKED = new WeakSet<object>();
 
 function harvestMetadata(md: any): void {
   if (!md) return;
@@ -264,8 +357,9 @@ function harvestMetadata(md: any): void {
     for (const l of lids) {
       for (const pn of pns) {
         if (!plausibleLid(l) || !plausiblePn(pn)) continue;
-        remember(pn, l, gjid ? `metadatos del grupo ${gjid.split("@")[0]}` : "metadatos de grupo");
-        fireWatchers(pn, l, "metadatos de grupo");
+        const src = gjid ? `metadatos del grupo ${gjid.split("@")[0]}` : "metadatos de grupo";
+        remember(pn, l, src);
+        fireWatchers(pn, l, src);
       }
     }
   }
@@ -292,26 +386,26 @@ function harvestKey(key: any): void {
   if (!key) return;
   const remote = splitJid(String(key.remoteJid || ""));
   const remoteAlt = splitJid(String(key.remoteJidAlt || ""));
-  if (remote.kind === "lid" && remoteAlt.kind === "pn" && plausiblePn(remoteAlt.user)) {
+  if ((remote.kind === "lid" || remote.kind === "hosted.lid") && (remoteAlt.kind === "pn" || remoteAlt.kind === "hosted") && plausiblePn(remoteAlt.user)) {
     remember(remoteAlt.user, remote.user, "remoteJidAlt");
     fireWatchers(remoteAlt.user, remote.user, "remoteJidAlt");
   }
-  if (remote.kind === "pn" && remoteAlt.kind === "lid" && plausibleLid(remoteAlt.user)) {
+  if ((remote.kind === "pn" || remote.kind === "hosted") && (remoteAlt.kind === "lid" || remoteAlt.kind === "hosted.lid") && plausibleLid(remoteAlt.user)) {
     remember(remote.user, remoteAlt.user, "remoteJidAlt");
     fireWatchers(remote.user, remoteAlt.user, "remoteJidAlt");
   }
   const part = splitJid(String(key.participant || ""));
-  const partAlt = splitJid(String(key.participantAlt || ""));
-  if (part.kind === "lid" && partAlt.kind === "pn" && plausiblePn(partAlt.user)) {
+  const partAlt = splitJid(String(key.participantAlt || key.participantPn || ""));
+  if ((part.kind === "lid" || part.kind === "hosted.lid") && (partAlt.kind === "pn" || partAlt.kind === "hosted") && plausiblePn(partAlt.user)) {
     remember(partAlt.user, part.user, "participantAlt");
     fireWatchers(partAlt.user, part.user, "participantAlt");
   }
-  if (part.kind === "pn" && partAlt.kind === "lid" && plausibleLid(partAlt.user)) {
+  if ((part.kind === "pn" || part.kind === "hosted") && (partAlt.kind === "lid" || partAlt.kind === "hosted.lid") && plausibleLid(partAlt.user)) {
     remember(part.user, partAlt.user, "participantAlt");
     fireWatchers(part.user, partAlt.user, "participantAlt");
   }
-  const senderPn = digits(key.senderPn);
-  const senderLid = digits(key.senderLid);
+  const senderPn = digits(key.senderPn || key.participantPn);
+  const senderLid = digits(key.senderLid || (part.kind === "lid" ? part.user : remote.kind === "lid" ? remote.user : ""));
   if (plausiblePn(senderPn) && plausibleLid(senderLid)) {
     remember(senderPn, senderLid, "senderPn/senderLid");
     fireWatchers(senderPn, senderLid, "senderPn/senderLid");
@@ -328,11 +422,14 @@ function installHooks(sock: any): void {
   };
 
   on("lid-mapping.update", (m: any) => {
-    const lid = digits(m?.lid);
-    const pn = digits(m?.pn);
-    if (plausibleLid(lid) && plausiblePn(pn)) {
-      remember(pn, lid, "evento lid-mapping.update");
-      fireWatchers(pn, lid, "evento lid-mapping.update");
+    const items = Array.isArray(m) ? m : [m];
+    for (const item of items) {
+      const lid = digits(item?.lid);
+      const pn = digits(item?.pn);
+      if (plausibleLid(lid) && plausiblePn(pn)) {
+        remember(pn, lid, "evento lid-mapping.update");
+        fireWatchers(pn, lid, "evento lid-mapping.update");
+      }
     }
   });
 
@@ -348,7 +445,8 @@ function installHooks(sock: any): void {
     const gjid = String(u?.id || u?.groupJid || "");
     if (!gjid.endsWith("@g.us")) return;
     try {
-      harvestMetadata(await sock.groupMetadata(gjid));
+      const cached = GROUP_METADATA_CACHE?.get?.(gjid);
+      if (cached) harvestMetadata(cached);
     } catch {}
   });
   on("messaging-history.set", (h: any) => {
@@ -384,108 +482,165 @@ function installHooks(sock: any): void {
   });
 }
 
-/* ─────────────────────────── IQ con reintento ─────────────────────────── */
-
-async function safeQuery(sock: any, node: any, ms = 25_000): Promise<any> {
-  if (typeof sock?.query !== "function") throw new Error("query no disponible");
-  let lastError: any = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      return await (sock.query as any)(node, ms);
-    } catch (err) {
-      lastError = err;
-      await new Promise((r) => setTimeout(r, 350));
-    }
+export function attachLidHarvesters(currentSock?: any): void {
+  for (const s of collectAllSockets(currentSock)) {
+    installHooks(s);
   }
-  throw lastError ?? new Error("query falló");
 }
 
-function collectNodePairs(node: any, out: { lids: string[]; pns: string[] }): void {
+function bootLidSubsystem(): void {
+  if (gLid.__auraLidBooted) return;
+  gLid.__auraLidBooted = true;
+  loadPersistentMap();
+  loadAuthPairs(true);
+  attachLidHarvesters();
+  if (!gLid.__auraLidScanInterval) {
+    gLid.__auraLidScanInterval = setInterval(() => {
+      try {
+        attachLidHarvesters();
+      } catch {}
+    }, 5_000);
+    gLid.__auraLidScanInterval.unref?.();
+  }
+}
+
+bootLidSubsystem();
+
+async function safeQuery(sock: any, node: any, ms = 8_000): Promise<any> {
+  if (typeof sock?.query !== "function") throw new Error("query no disponible");
+  return await (sock.query as any)(node, ms);
+}
+
+function collectScopedPairs(node: any, out: Array<{ pn: string; lid: string }>): void {
   if (!node) return;
   const attrs = node.attrs || {};
-  for (const value of [attrs.jid, attrs.lid, attrs.phone_number, attrs.phoneNumber, attrs.pn]) {
-    if (!value) continue;
-    const k = splitJid(String(value));
-    if (k.kind === "lid") out.lids.push(digits(value));
-    else if (k.kind === "pn") out.pns.push(digits(value));
+  const vals = [attrs.jid, attrs.lid, attrs.phone_number, attrs.phoneNumber, attrs.pn]
+    .filter(Boolean)
+    .map(String);
+  const localLids: string[] = [];
+  const localPns: string[] = [];
+  for (const v of vals) {
+    const k = splitJid(v);
+    if (k.kind === "lid" || k.kind === "hosted.lid") localLids.push(digits(v));
+    else if (k.kind === "pn" || k.kind === "hosted") localPns.push(digits(v));
   }
-  for (const child of node.content || []) collectNodePairs(child, out);
+  for (const l of localLids) {
+    for (const p of localPns) {
+      if (plausibleLid(l) && plausiblePn(p)) {
+        out.push({ pn: p, lid: l });
+        remember(p, l, "atributo IQ");
+      }
+    }
+  }
+  const children = Array.isArray(node.content) ? node.content : [];
+  for (const child of children) collectScopedPairs(child, out);
 }
 
-async function rawGroupQuery(sock: any, gjid: string): Promise<{ lids: string[]; pns: string[] }> {
-  const empty = { lids: [] as string[], pns: [] as string[] };
+async function rawGroupQueryPair(sock: any, gjid: string, wantedLid: string): Promise<string | null> {
   try {
-    const res = await safeQuery(sock, {
-      tag: "iq",
-      attrs: { id: randomTag(), type: "get", xmlns: "w:gp2", to: gjid },
-      content: [{ tag: "query", attrs: {} }],
-    }, 20_000);
-    const out = { lids: [] as string[], pns: [] as string[] };
-    collectNodePairs(res, out);
-    return out;
+    const res = await safeQuery(
+      sock,
+      {
+        tag: "iq",
+        attrs: { id: randomTag(), type: "get", xmlns: "w:gp2", to: gjid },
+        content: [{ tag: "query", attrs: {} }],
+      },
+      7_000,
+    );
+    const pairs: Array<{ pn: string; lid: string }> = [];
+    collectScopedPairs(res, pairs);
+    const hit = pairs.find((pair) => pair.lid === wantedLid);
+    return hit ? hit.pn : null;
   } catch {
-    return empty;
+    return null;
   }
 }
 
-const MAX_GROUPS = 12;
-
-async function groupScan(
-  sock: any,
+async function fastMultiSocketGroupScan(
+  sockets: any[],
   target: { lid?: string | null; username?: string | null },
-  currentGroup?: string
-): Promise<{ pn: string; via: string } | null> {
+  currentGroup?: string,
+  includeLiveFetch = false,
+): Promise<{ pn: string; lid?: string | null; via: string } | null> {
   const wantedLid = digits(target.lid);
   const wantedUser = (target.username || "").toLowerCase();
-  const groups: string[] = [];
-  if (currentGroup?.endsWith("@g.us")) groups.push(currentGroup);
 
-  try {
-    if (typeof sock?.groupFetchAllParticipating === "function") {
-      const all = await sock.groupFetchAllParticipating();
-      for (const gjid of Object.keys(all || {})) {
-        if (!groups.includes(gjid)) groups.push(gjid);
-        if (groups.length >= MAX_GROUPS) break;
-      }
-    }
-  } catch {}
-  if (!groups.length) return null;
-
-  for (const gjid of groups) {
-    let md: any = null;
-    try {
-      md = await sock.groupMetadata(gjid);
+  if (GROUP_METADATA_CACHE) {
+    for (const [gjid, md] of GROUP_METADATA_CACHE.entries()) {
       harvestMetadata(md);
-    } catch {
-      continue;
-    }
-    let touched = false;
-    for (const p of Array.isArray(md?.participants) ? md.participants : []) {
-      const pLid = digits(p?.lid || (splitJid(String(p?.id)).kind === "lid" ? p?.id : ""));
-      const pUser = String(p?.username || "").toLowerCase();
-      const hitLid = wantedLid && pLid && digits(pLid) === wantedLid;
-      const hitUser = wantedUser && pUser && pUser === wantedUser;
-      if (!hitLid && !hitUser) continue;
-      touched = true;
-      const directPn = digits(p?.phoneNumber || p?.phone_number || p?.pn);
-      if (plausiblePn(directPn)) return { pn: directPn, via: `participante del grupo ${gjid.split("@")[0]}` };
-      if (pLid) {
-        const cached = pnFor(pLid);
-        if (cached) return { pn: cached, via: `caché del grupo ${gjid.split("@")[0]}` };
+      if (wantedLid) {
+        const cached = pnFor(wantedLid);
+        if (cached) return { pn: cached, lid: wantedLid, via: `caché RAM grupo ${gjid.split("@")[0]}` };
       }
-    }
-    if (touched && wantedLid) {
-      const raw = await rawGroupQuery(sock, gjid);
-      if (raw.lids.some((l) => digits(l) === wantedLid)) {
-        const pn = raw.pns.find((p) => plausiblePn(p));
-        if (pn) return { pn: digits(pn), via: `atributo crudo del grupo ${gjid.split("@")[0]}` };
+      if (wantedUser && Array.isArray((md as any)?.participants)) {
+        const found = (md as any).participants.find(
+          (p: any) => String(p?.username || "").toLowerCase() === wantedUser,
+        );
+        if (found) {
+          const directPn = digits(found?.phoneNumber || found?.phone_number || found?.pn);
+          const directLid = digits(found?.lid || (splitJid(String(found?.id)).kind === "lid" ? found?.id : ""));
+          if (plausiblePn(directPn)) {
+            return { pn: directPn, lid: plausibleLid(directLid) ? directLid : wantedLid || null, via: `caché RAM grupo ${gjid.split("@")[0]}` };
+          }
+        }
       }
     }
   }
+
+  if (!includeLiveFetch) return null;
+
+  const liveSockets = sockets.filter(isSocketAlive).slice(0, 6);
+  const settled = await Promise.allSettled(
+    liveSockets.map(async (s) => {
+      if (currentGroup?.endsWith("@g.us") && typeof s.groupMetadata === "function") {
+        try {
+          const md = await Promise.race([
+            s.groupMetadata(currentGroup),
+            new Promise<null>((_, rej) => setTimeout(() => rej(new Error("timeout")), 5_500)),
+          ]);
+          if (md) {
+            harvestMetadata(md);
+            if (wantedLid) {
+              const found = pnFor(wantedLid);
+              if (found) return { pn: found, lid: wantedLid, via: `grupo actual (${digits(s.user?.id)})` };
+            }
+          }
+        } catch {}
+      }
+
+      if (typeof s.groupFetchAllParticipating === "function") {
+        try {
+          const all = await Promise.race([
+            s.groupFetchAllParticipating(),
+            new Promise<null>((_, rej) => setTimeout(() => rej(new Error("timeout")), 7_000)),
+          ]);
+          if (all && typeof all === "object") {
+            for (const [gjid, md] of Object.entries(all)) {
+              harvestMetadata(md);
+              if (wantedLid) {
+                const found = pnFor(wantedLid);
+                if (found) return { pn: found, lid: wantedLid, via: `barrido subbot grupo ${gjid.split("@")[0]}` };
+              }
+            }
+          }
+        } catch {}
+      }
+
+      if (currentGroup?.endsWith("@g.us") && wantedLid) {
+        const rawPn = await rawGroupQueryPair(s, currentGroup, wantedLid);
+        if (rawPn) return { pn: rawPn, lid: wantedLid, via: `w:gp2 grupo ${currentGroup.split("@")[0]}` };
+      }
+
+      return null;
+    }),
+  );
+
+  for (const res of settled) {
+    if (res.status === "fulfilled" && res.value) return res.value;
+  }
+
   return null;
 }
-
-/* ─────────────────────────── progreso ─────────────────────────── */
 
 type EngStatus = "pending" | "run" | "ok" | "err" | "miss" | "skip";
 
@@ -508,7 +663,7 @@ const ICONS: Record<EngStatus, string> = {
 export default {
   name: ["lid", "resolver", "realnum", "whois", "doxlid"],
   category: "utils",
-  description: "Resuelve el número real detrás de un LID: local primero, red en paralelo, progreso en vivo.",
+  description: "Resuelve el número real detrás de un LID usando mapa persistente, bot + subbots, cachés RAM/disco y red en paralelo.",
   groupOnly: false,
   async run(ctx: CommandContext) {
     const { reply, react, db, msg, args, groupMeta, sock, from } = ctx;
@@ -516,7 +671,8 @@ export default {
     const sockAny: any = sock;
     const startedAt = Date.now();
 
-    installHooks(sockAny);
+    attachLidHarvesters(sockAny);
+    const allSockets = collectAllSockets(sockAny);
 
     const contextInfo: any =
       msg.message?.extendedTextMessage?.contextInfo ||
@@ -526,11 +682,12 @@ export default {
       msg.message?.audioMessage?.contextInfo ||
       msg.message?.stickerMessage?.contextInfo;
 
-    const flags = (args || []).filter((a) => String(a).startsWith("-"));
-    const force = flags.some((f) => ["--forcar", "-f", "--force"].includes(String(f)));
-    const deep = flags.some((f) => ["--profundo", "-p", "--deep"].includes(String(f))) || force;
-    const diag = flags.some((f) => ["--diag", "-d"].includes(String(f)));
-    const withBio = flags.some((f) => ["--bio", "-b"].includes(String(f)));
+    const flags = (args || []).filter((a) => String(a).startsWith("-")).map((f) => String(f).toLowerCase());
+    const force = flags.some((f) => ["--forcar", "-f", "--force", "--forzar"].includes(f));
+    const deep = flags.some((f) => ["--profundo", "-p", "--deep"].includes(f)) || force;
+    const askPhone = flags.some((f) => ["--pedir", "--ask"].includes(f));
+    const diag = flags.some((f) => ["--diag", "-d"].includes(f));
+    const withBio = flags.some((f) => ["--bio", "-b"].includes(f));
 
     let rawInput = "";
     let origin = "argumento";
@@ -554,35 +711,55 @@ export default {
         if (key && key !== "lidNeedTarget") needTarget = key;
       } catch {}
       await react("ℹ️").catch(() => undefined);
-      return reply(`🔎 *${fytBold("USO")}*\n\n${needTarget}\n\n\`lid --forcar 123456789012345@lid\`\n\`lid --diag\``);
+      return reply(
+        `🔎 *${fytBold("USO")}*\n\n${needTarget}\n\n` +
+          `• \`lid 136765381812392@lid\`\n` +
+          `• \`lid --forcar 136765381812392@lid\` *(barrido en todos los subbots + escucha 5 min)*\n` +
+          `• \`lid --diag\` *(probar IQ del socket)*`,
+      );
     }
 
     await react("🔎").catch(() => undefined);
 
     const input = splitJid(rawInput);
-    const username = input.user && !isNumeric(input.user) ? input.user : "";
+    const cleanUsername =
+      input.kind === "unknown" && !isNumeric(input.user.replace(/^@/, ""))
+        ? input.user.replace(/^@/, "")
+        : "";
     const inputId = digits(input.user);
-    const inputIsLid = input.kind === "lid" || input.kind === "hosted.lid";
-    const inputIsPn = input.kind === "pn" || input.kind === "hosted";
+    const inputIsLid =
+      input.kind === "lid" ||
+      input.kind === "hosted.lid" ||
+      (input.kind === "unknown" && inputId.length >= 14 && !detectCountry(inputId).info);
+    const inputIsPn =
+      input.kind === "pn" ||
+      input.kind === "hosted" ||
+      (input.kind === "unknown" && plausiblePn(inputId) && !inputIsLid);
 
-    let lid: string | null = inputIsLid && inputId ? inputId : null;
+    let lid: string | null = inputIsLid && plausibleLid(inputId) ? inputId : null;
     let pn: string | null = inputIsPn && plausiblePn(inputId) ? inputId : null;
     let via = "entrada directa";
 
-    /* ── progreso ── */
     const rows: EngineRow[] = [];
     let progressKey: any = null;
     let progressOff = false;
     let lastFlush = 0;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const header = `🔎 *${fytBold("RESOLVIENDO LID")}*\n📥 \`${rawInput}\`${username ? `\n👤 \`${username}\`` : ""}`;
+    const header = `🔎 *${fytBold("RESOLVIENDO LID")}*\n📥 \`${rawInput}\`${cleanUsername ? `\n👤 \`@${cleanUsername}\`` : ""}`;
 
     const render = (): string => {
       const body = rows
         .map((r) => `${r.n}. ${ICONS[r.status]} ${r.label}${r.note ? ` — _${r.note}_` : ""}`)
         .join("\n");
       return `${header}\n\n${body || "_iniciando…_"}\n\n⏱️ ${((Date.now() - startedAt) / 1000).toFixed(1)}s`;
+    };
+
+    const stopPendingFlush = (): void => {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
     };
 
     const flush = (immediate = false): void => {
@@ -594,9 +771,11 @@ export default {
             flushTimer = null;
             flush(true);
           }, 1300);
+          flushTimer.unref?.();
         }
         return;
       }
+      stopPendingFlush();
       lastFlush = now;
       try {
         void sockAny.sendMessage(from, { text: render(), edit: progressKey }).catch(() => undefined);
@@ -618,13 +797,23 @@ export default {
       return row;
     };
 
-    const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> =>
-      Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error(`timeout ${ms}ms`)), ms))]);
+    const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T> => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      return Promise.race([
+        p,
+        new Promise<T>((_, rej) => {
+          timer = setTimeout(() => rej(new Error(`timeout ${ms}ms`)), ms);
+          timer.unref?.();
+        }),
+      ]).finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+    };
 
     const tryEngine = async (
       label: string,
       fn: () => Promise<{ pn?: string | null; lid?: string | null; via: string } | null>,
-      ms = 25_000
+      ms = 9_000,
     ): Promise<void> => {
       const row = addRow(label);
       if (pn && lid) {
@@ -663,39 +852,10 @@ export default {
     };
 
     const runParallel = async (
-      list: Array<[string, () => Promise<{ pn?: string | null; lid?: string | null; via: string } | null>, number?]>
+      list: Array<[string, () => Promise<{ pn?: string | null; lid?: string | null; via: string } | null>, number?]>,
     ): Promise<void> => {
       await Promise.allSettled(list.map(([label, fn, ms]) => tryEngine(label, fn, ms)));
     };
-
-    /* ══════════ FASE 1 · LOCAL (sin red) ══════════ */
-
-    await tryEngine("archivos lid-mapping de sesión", async () => {
-      const loaded = loadAuthPairs();
-      if (lid) {
-        const found = pnFor(lid);
-        if (found) return { pn: found, lid, via: "archivo lid-mapping en disco" };
-      }
-      if (pn) {
-        const found = lidFor(pn);
-        if (found) return { pn, lid: found, via: "archivo lid-mapping en disco" };
-      }
-      return loaded ? null : null;
-    }, 8000);
-
-    if (username) {
-      await tryEngine("usuario → participante local", async () => {
-        if (!Array.isArray(groupMeta?.participants)) return null;
-        const found = groupMeta.participants.find(
-          (p: any) => String(p?.username || "").toLowerCase() === username.toLowerCase()
-        );
-        if (!found) return null;
-        const foundLid = digits(found?.lid || (splitJid(String(found?.id)).kind === "lid" ? found?.id : ""));
-        const foundPn = digits(found?.phoneNumber || found?.phone_number || found?.pn);
-        if (!plausibleLid(foundLid) && !plausiblePn(foundPn)) return null;
-        return { pn: foundPn || null, lid: foundLid || null, via: "usuario en el grupo actual" };
-      }, 4000);
-    }
 
     await tryEngine("contexto del mensaje", async () => {
       const candidates = [
@@ -703,46 +863,35 @@ export default {
         contextInfo?.remoteJidAlt,
         (msg as any)?.key?.remoteJidAlt,
         (msg as any)?.key?.participantAlt,
+        (msg as any)?.key?.senderPn,
+        (msg as any)?.key?.participantPn,
       ]
         .filter(Boolean)
         .map(String);
       for (const candidate of candidates) {
         const k = splitJid(candidate);
-        if (k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid: lid || inputId || null, via: "contextInfo alt" };
-        if (k.kind === "lid" && plausibleLid(k.user)) return { pn: null, lid: k.user, via: "contextInfo alt" };
+        if ((k.kind === "pn" || k.kind === "hosted") && plausiblePn(k.user)) {
+          return { pn: k.user, lid: lid || (inputIsLid ? inputId : null), via: "contextInfo alt" };
+        }
+        if ((k.kind === "lid" || k.kind === "hosted.lid") && plausibleLid(k.user)) {
+          return { pn: null, lid: k.user, via: "contextInfo alt" };
+        }
       }
       return null;
-    }, 4000);
+    }, 3_000);
 
-    await tryEngine("caché en memoria", async () => {
+    await tryEngine("mapa persistente y archivos lid-mapping", async () => {
+      loadAuthPairs(force);
       if (lid) {
         const found = pnFor(lid);
-        if (found) return { pn: found, lid, via: "caché en memoria" };
+        if (found) return { pn: found, lid, via: "mapa persistente / disco" };
       }
       if (pn) {
         const found = lidFor(pn);
-        if (found) return { pn, lid: found, via: "caché en memoria" };
+        if (found) return { pn, lid: found, via: "mapa persistente / disco" };
       }
       return null;
-    }, 3000);
-
-    await tryEngine("volcado de authState", async () => {
-      const store = sockAny?.authState?.keys;
-      if (!store?.get) return null;
-      if (lid) {
-        const got = await store.get("lid-mapping", [lid, `${lid}_reverse`]);
-        const forward = digits(got?.[lid]);
-        const reverse = digits(got?.[`${lid}_reverse`]);
-        if (plausiblePn(forward)) return { pn: forward, lid, via: "authState lid-mapping" };
-        if (plausiblePn(reverse)) return { pn: reverse, lid, via: "authState lid-mapping reverse" };
-      }
-      if (pn) {
-        const got = await store.get("lid-mapping", [`${pn}_reverse`]);
-        const value = digits(got?.[`${pn}_reverse`]);
-        if (plausibleLid(value)) return { pn, lid: value, via: "authState lid-mapping reverse" };
-      }
-      return null;
-    }, 6000);
+    }, 5_000);
 
     await tryEngine("AuraDB", async () => {
       if (typeof dbAny?.getUser !== "function") return null;
@@ -750,107 +899,165 @@ export default {
         (pn && dbAny.getUser(pnJid(pn))) ||
         (lid && dbAny.getUser(lidJid(lid))) ||
         dbAny.getUser(rawInput);
-      const recLid = digits(record?.lid || record?.lidJid);
-      const recPn = digits(record?.phoneNumber || record?.number || record?.pn);
-      if (plausiblePn(recPn)) return { pn: recPn, lid: plausibleLid(recLid) ? recLid : lid, via: "AuraDB" };
-      return null;
-    }, 5000);
-
-    await tryEngine("repositorio Signal", async () => {
-      const repo = sockAny?.signalRepository?.lidMapping;
-      if (!repo) return null;
-      if (lid) {
-        if (typeof repo.getPNForLID === "function") {
-          const value = digits(await repo.getPNForLID(lidJid(lid)));
-          if (plausiblePn(value)) return { pn: value, lid, via: "Signal getPNForLID" };
-        }
-        if (typeof repo.getPNsForLIDs === "function") {
-          const list = await repo.getPNsForLIDs([lidJid(lid)]);
-          const first = digits(Array.isArray(list) ? list[0] : list?.[0]);
-          if (plausiblePn(first)) return { pn: first, lid, via: "Signal getPNsForLIDs" };
-        }
+      if (!record) return null;
+      const recLid = digits(record.lid || record.lidJid || record.data?.lid);
+      const recPn = digits(
+        record.phone_number ||
+          record.phoneNumber ||
+          record.number ||
+          record.pn ||
+          (String(record.jid || "").endsWith("@s.whatsapp.net") ? record.jid : ""),
+      );
+      if (plausiblePn(recPn) || plausibleLid(recLid)) {
+        return {
+          pn: plausiblePn(recPn) ? recPn : null,
+          lid: plausibleLid(recLid) ? recLid : lid,
+          via: "AuraDB",
+        };
       }
-      if (pn && typeof repo.getLIDsForPNs === "function") {
+      return null;
+    }, 4_000);
+
+    await tryEngine(`authState + Signal (${allSockets.length} bots)`, async () => {
+      for (const s of allSockets) {
         try {
-          const list = await repo.getLIDsForPNs([pnJid(pn)], { useUSync: false } as any);
-          const first = digits(Array.isArray(list) ? list[0] : list?.[0]);
-          if (plausibleLid(first)) return { pn, lid: first, via: "Signal getLIDsForPNs" };
+          const store = s?.authState?.keys;
+          if (store?.get) {
+            if (lid) {
+              const got = await store.get("lid-mapping", [`${lid}_reverse`, lid]);
+              const rev = digits(got?.[`${lid}_reverse`]);
+              const fwd = digits(got?.[lid]);
+              if (plausiblePn(rev)) return { pn: rev, lid, via: "authState reverse" };
+              if (plausiblePn(fwd) && fwd !== lid) return { pn: fwd, lid, via: "authState direct" };
+            }
+            if (pn) {
+              const got = await store.get("lid-mapping", [pn, `${pn}_reverse`]);
+              const direct = digits(got?.[pn]);
+              const rev = digits(got?.[`${pn}_reverse`]);
+              if (plausibleLid(direct)) return { pn, lid: direct, via: "authState direct" };
+              if (plausibleLid(rev)) return { pn, lid: rev, via: "authState reverse" };
+            }
+          }
+          const repo = s?.signalRepository?.lidMapping;
+          if (repo) {
+            if (lid) {
+              if (typeof repo.getPNForLID === "function") {
+                const value = digits(await repo.getPNForLID(lidJid(lid)));
+                if (plausiblePn(value)) return { pn: value, lid, via: "Signal getPNForLID" };
+              }
+              if (typeof repo.getPNsForLIDs === "function") {
+                const list = await repo.getPNsForLIDs([lidJid(lid)]);
+                const first = digits(Array.isArray(list) ? list[0] : list?.[0]);
+                if (plausiblePn(first)) return { pn: first, lid, via: "Signal getPNsForLIDs" };
+              }
+            }
+            if (pn) {
+              if (typeof repo.getLIDForPN === "function") {
+                const value = digits(await repo.getLIDForPN(pnJid(pn)));
+                if (plausibleLid(value)) return { pn, lid: value, via: "Signal getLIDForPN" };
+              }
+              if (typeof repo.getLIDsForPNs === "function") {
+                const list = await repo.getLIDsForPNs([pnJid(pn)]);
+                const first = digits(Array.isArray(list) ? list[0] : list?.[0]);
+                if (plausibleLid(first)) return { pn, lid: first, via: "Signal getLIDsForPNs" };
+              }
+            }
+          }
         } catch {}
       }
       return null;
-    }, 8000);
+    }, 6_000);
 
-    await tryEngine("almacén de contactos", async () => {
-      const store = sockAny?.store;
-      if (!store) return null;
-      harvestContacts(store.contacts);
-      for (const chat of Object.values(store.chats || {})) harvestContacts([chat]);
+    await tryEngine("caché de grupos y contactos (RAM)", async () => {
+      if (groupMeta) harvestMetadata(groupMeta);
+      for (const s of allSockets) {
+        const store = s?.store;
+        if (!store) continue;
+        harvestContacts(store.contacts);
+        for (const chat of Object.values(store.chats || {})) harvestContacts([chat]);
+      }
+      const ramHit = await fastMultiSocketGroupScan(
+        allSockets,
+        { lid, username: cleanUsername },
+        from,
+        false,
+      );
+      if (ramHit) return ramHit;
       if (lid) {
         const found = pnFor(lid);
-        if (found) return { pn: found, lid, via: "almacén de contactos" };
+        if (found) return { pn: found, lid, via: "caché de contactos/grupos" };
+      }
+      if (pn) {
+        const found = lidFor(pn);
+        if (found) return { pn, lid: found, via: "caché de contactos/grupos" };
       }
       return null;
-    }, 6000);
-
-    await tryEngine("metadatos del grupo actual", async () => {
-      if (groupMeta) harvestMetadata(groupMeta);
-      if (lid) {
-        const cached = pnFor(lid);
-        if (cached) return { pn: cached, lid, via: "metadatos del grupo actual" };
-      }
-      if (from?.endsWith("@g.us") && (lid || username)) {
-        const scan = await groupScan(sockAny, { lid, username }, from);
-        if (scan) return { pn: scan.pn, lid: lid || null, via: scan.via };
-      }
-      return null;
-    }, 22_000);
-
-    /* ══════════ FASE 2 · RED EN PARALELO ══════════ */
+    }, 4_000);
 
     if (!pn || !lid) {
       await runParallel([
         ["ping de socket", async () => {
           if (!diag || typeof sockAny?.query !== "function") return null;
           const t0 = Date.now();
-          await safeQuery(sockAny, {
-            tag: "iq",
-            attrs: { id: randomTag(), to: "s.whatsapp.net", type: "get", xmlns: "w:p" },
-            content: [{ tag: "ping", attrs: {} }],
-          }, 15_000);
+          await safeQuery(
+            sockAny,
+            {
+              tag: "iq",
+              attrs: { id: randomTag(), to: "s.whatsapp.net", type: "get", xmlns: "w:p" },
+              content: [{ tag: "ping", attrs: {} }],
+            },
+            7_000,
+          );
           return { pn: null, lid: null, via: `ping OK ${Date.now() - t0}ms` };
-        }, 18_000],
+        }, 8_000],
 
-        ["USync crudo (lid)", async () => {
-          if (!lid) return null;
-          const res = await safeQuery(sockAny, {
-            tag: "iq",
-            attrs: { id: randomTag(), type: "get", xmlns: "usync", to: "@s.whatsapp.net" },
-            content: [
-              {
-                tag: "usync",
-                attrs: { context: "message", sid: randomTag(), mode: "query", last: "true", index: "0" },
-                content: [
-                  { tag: "query", attrs: {}, content: [{ tag: "lid", attrs: {} }, { tag: "contact", attrs: {} }, { tag: "device", attrs: {} }] },
-                  {
-                    tag: "list",
-                    attrs: {},
-                    content: [
-                      {
-                        tag: "user",
-                        attrs: { jid: lidJid(lid) },
-                        content: [{ tag: "lid", attrs: {} }, { tag: "contact", attrs: {} }, { tag: "device", attrs: {} }],
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-          }, 25_000);
-          const out = { lids: [] as string[], pns: [] as string[] };
-          collectNodePairs(res, out);
-          const found = out.pns.find((p) => plausiblePn(p));
-          return found ? { pn: digits(found), lid, via: "USync lid crudo" } : null;
-        }, 30_000],
+        ["barrido vivo de grupos (bot + subbots)", async () => {
+          if (!lid && !cleanUsername) return null;
+          return await fastMultiSocketGroupScan(
+            allSockets,
+            { lid, username: cleanUsername },
+            from,
+            true,
+          );
+        }, 9_500],
+
+        ["USync IQ (s.whatsapp.net)", async () => {
+          if (!lid && !pn) return null;
+          const targetJid = lid ? lidJid(lid) : pnJid(pn!);
+          const res = await safeQuery(
+            sockAny,
+            {
+              tag: "iq",
+              attrs: { id: randomTag(), type: "get", xmlns: "usync", to: "s.whatsapp.net" },
+              content: [
+                {
+                  tag: "usync",
+                  attrs: { context: "interactive", sid: randomTag(), mode: "query", last: "true", index: "0" },
+                  content: [
+                    { tag: "query", attrs: {}, content: [{ tag: "lid", attrs: {} }, { tag: "contact", attrs: {} }, { tag: "device", attrs: {} }] },
+                    {
+                      tag: "list",
+                      attrs: {},
+                      content: [{ tag: "user", attrs: { jid: targetJid } }],
+                    },
+                  ],
+                },
+              ],
+            },
+            8_000,
+          );
+          const pairs: Array<{ pn: string; lid: string }> = [];
+          collectScopedPairs(res, pairs);
+          if (lid) {
+            const hit = pairs.find((pair) => pair.lid === lid);
+            if (hit) return { pn: hit.pn, lid, via: "USync IQ" };
+          }
+          if (pn) {
+            const hit = pairs.find((pair) => pair.pn === pn);
+            if (hit) return { pn, lid: hit.lid, via: "USync IQ" };
+          }
+          return null;
+        }, 9_000],
 
         ["USync dispositivos", async () => {
           if (!lid || typeof sockAny?.getUSyncDevices !== "function") return null;
@@ -860,36 +1067,29 @@ export default {
             if (k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid, via: "USync getUSyncDevices" };
           }
           return null;
-        }, 30_000],
+        }, 9_000],
 
-        ["onWhatsApp (LID)", async () => {
-          if (!lid || typeof sockAny?.onWhatsApp !== "function") return null;
-          for (const target of [lidJid(lid), digits(lid), `${digits(lid)}@s.whatsapp.net`]) {
-            try {
-              const res = await sockAny.onWhatsApp(target);
-              const first = Array.isArray(res) ? res[0] : null;
-              const k = splitJid(String(first?.jid || ""));
-              if (k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid, via: "onWhatsApp sobre LID" };
-            } catch {}
+        ["onWhatsApp", async () => {
+          if (typeof sockAny?.onWhatsApp !== "function") return null;
+          const target = pn ? pnJid(pn) : cleanUsername ? cleanUsername : lid ? lidJid(lid) : "";
+          if (!target) return null;
+          const res = await sockAny.onWhatsApp(target);
+          const first = Array.isArray(res) ? res[0] : null;
+          if (!first) return null;
+          const k = splitJid(String(first.jid || ""));
+          const fLid = digits(first.lid);
+          if (k.kind === "pn" && plausiblePn(k.user)) {
+            return { pn: k.user, lid: plausibleLid(fLid) ? fLid : lid, via: "onWhatsApp" };
           }
           return null;
-        }, 30_000],
-
-        ["onWhatsApp (usuario)", async () => {
-          if (!username || typeof sockAny?.onWhatsApp !== "function") return null;
-          const res = await sockAny.onWhatsApp(username);
-          const first = Array.isArray(res) ? res[0] : null;
-          const k = splitJid(String(first?.jid || ""));
-          if (k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid: digits(first?.lid) || lid, via: "onWhatsApp usuario" };
-          return null;
-        }, 30_000],
+        }, 8_500],
 
         ["perfil business (wid)", async () => {
           if (!lid || typeof sockAny?.getBusinessProfile !== "function") return null;
           const profile = await sockAny.getBusinessProfile(lidJid(lid));
           const k = splitJid(String(profile?.wid || profile?.jid || ""));
           return k.kind === "pn" && plausiblePn(k.user) ? { pn: k.user, lid, via: "getBusinessProfile wid" } : null;
-        }, 30_000],
+        }, 8_500],
 
         ["fetchStatus", async () => {
           if (!lid || typeof sockAny?.fetchStatus !== "function") return null;
@@ -900,31 +1100,21 @@ export default {
             if (k.kind === "pn" && plausiblePn(k.user)) return { pn: k.user, lid, via: "fetchStatus" };
           }
           return null;
-        }, 30_000],
+        }, 8_500],
       ]);
     }
-
-    /* ══════════ FASE 3 · SONDEO ══════════ */
 
     if (!pn && lid) {
       await tryEngine("sondeo de presencia", async () => {
         if (typeof sockAny?.presenceSubscribe !== "function") return null;
         await sockAny.presenceSubscribe(lidJid(lid));
-        for (let i = 0; i < 6; i++) {
-          await new Promise((r) => setTimeout(r, 700));
+        for (let i = 0; i < 4; i++) {
+          await new Promise((r) => setTimeout(r, 500));
           const found = pnFor(lid!);
           if (found) return { pn: found, lid, via: "presencia" };
         }
         return null;
-      }, 9000);
-    }
-
-    if (deep && !pn && lid) {
-      await tryEngine("sondeo por envío", async () => {
-        const sent = await sockAny.sendMessage(lidJid(lid!), { text: "🔎" });
-        const k = splitJid(String(sent?.key?.remoteJidAlt || ""));
-        return k.kind === "pn" && plausiblePn(k.user) ? { pn: k.user, lid, via: "remoteJidAlt del envío" } : null;
-      }, 20_000);
+      }, 4_500);
     }
 
     let watchArmed = false;
@@ -934,7 +1124,7 @@ export default {
         remember(hit.pn, hit.lid || lid || undefined, hit.via);
         const country = detectCountry(hit.pn);
         const text =
-          `📞 *${fytBold("NÚMERO CAPTURADO")}*\n\n` +
+          `📞 *${fytBold("NÚMERO CAPTURADO EN VIVO")}*\n\n` +
           `┃ ☎️ \`${formatInternationalPhone(hit.pn, country.info?.code)}\`\n` +
           `┃ 📱 \`${hit.pn}\`\n` +
           `┃ 🏳️ ${country.info ? `${country.info.flag} ${country.info.name}` : "Desconocido"}\n` +
@@ -945,11 +1135,13 @@ export default {
       });
       watchArmed = true;
 
-      await tryEngine("PhoneNumberShare", async () => {
-        const sent = await sockAny.sendMessage(lid ? lidJid(lid) : rawInput, { text: "👋", requestPhoneNumber: true });
-        const k = splitJid(String(sent?.key?.remoteJidAlt || ""));
-        return k.kind === "pn" && plausiblePn(k.user) ? { pn: k.user, lid, via: "requestPhoneNumber" } : null;
-      }, 20_000);
+      if (askPhone) {
+        await tryEngine("PhoneNumberShare (--pedir)", async () => {
+          const sent = await sockAny.sendMessage(lid ? lidJid(lid) : rawInput, { text: "👋", requestPhoneNumber: true });
+          const k = splitJid(String(sent?.key?.remoteJidAlt || ""));
+          return k.kind === "pn" && plausiblePn(k.user) ? { pn: k.user, lid, via: "requestPhoneNumber" } : null;
+        }, 12_000);
+      }
     }
 
     if (pn && lid) {
@@ -959,7 +1151,6 @@ export default {
       } catch {}
     }
 
-    /* ── perfil ── */
     const queryJid = pn ? pnJid(pn) : lid ? lidJid(lid) : rawInput;
     const [statusResult, ppUrl, bizProfile] = await Promise.all([
       typeof sockAny?.fetchStatus === "function" ? (sockAny.fetchStatus(queryJid) as Promise<any>).catch(() => null) : Promise.resolve(null),
@@ -972,8 +1163,13 @@ export default {
       groupParticipantData =
         groupMeta.participants.find((p: any) => {
           const id = digits(p?.id);
+          const pLid = digits(p?.lid);
           const uname = String(p?.username || "").toLowerCase();
-          return (lid && id === digits(lid)) || (pn && id === digits(pn)) || (username && uname === username);
+          return (
+            (lid && (id === digits(lid) || pLid === digits(lid))) ||
+            (pn && id === digits(pn)) ||
+            (cleanUsername && uname === cleanUsername.toLowerCase())
+          );
         }) || null;
     }
 
@@ -1026,22 +1222,22 @@ export default {
     const networkDown = errCount >= 3 && okCount === 0;
 
     const lines: string[] = [
-      `${pn ? "✅" : "⚠️"} *${fytBold(pn ? "NÚMERO RESUELTO" : "RESOLUCIÓN INCOMPLETA")}*`,
+      `${pn ? "✅" : "🔒"} *${fytBold(pn ? "NÚMERO RESUELTO" : "LID SIN VÍNCULO EXPUESTO")}*`,
       ``,
       `╭─〔 🛰️ *RASTREO* 〕`,
       `┃ 📥 \`${rawInput}\``,
-      ...(username ? [`┃ 👤 \`${username}\``] : []),
+      ...(cleanUsername ? [`┃ 👤 \`@${cleanUsername}\``] : []),
       `┃ 🧩 \`${input.server || "sin servidor"}\``,
       `┃ 🎯 ${origin}`,
-      `┃ 🔓 *Motor:* ${pn ? via : "—"}`,
+      `┃ 🔓 *Motor:* ${pn ? via : "Ningún bot/subbot tiene aún este par PN↔LID"}`,
       `┃ ⏱️ ${((Date.now() - startedAt) / 1000).toFixed(1)}s`,
       `╰─────────────────────`,
       ``,
       `╭─〔 📱 *IDENTIDAD* 〕`,
       `┃ 👤 ${pushName}`,
-      `┃ 📱 ${pn ? `\`${pn}\`` : "`❌ NO RESUELTO`"}`,
+      `┃ 📱 ${pn ? `\`${pn}\`` : "`🔒 Oculto por privacidad de WhatsApp`"}`,
       `┃ ☎️ ${pn ? `\`${formattedPhone}\`` : "`—`"}`,
-      `┃ 🔢 \`${pn ? pnJid(pn) : "No resuelto"}\``,
+      `┃ 🔢 \`${pn ? pnJid(pn) : "No expuesto"}\``,
       `┃ 🆔 \`${lid ? lidJid(lid) : "No detectado"}\``,
       ...(pn ? [`┃ 🔗 https://wa.me/${pn}`] : []),
       `╰─────────────────────`,
@@ -1055,7 +1251,7 @@ export default {
         `┃ 📞 ${country.info ? `+${country.info.code}` : "N/A"}`,
         `┃ 🔢 ${country.localNumber || "N/A"}`,
         `┃ 🕒 ${country.localTime}`,
-        `╰─────────────────────`
+        `╰─────────────────────`,
       );
     }
 
@@ -1066,7 +1262,8 @@ export default {
       `┃ 🎭 ${groupRole}`,
       `┃ 🔇 ${isMuted ? "✅ Sí" : "❌ No"}`,
       `┃ 🤖 ${botRecord ? "✅ Sí" : "❌ No"}`,
-      `╰─────────────────────`
+      `┃ 🧠 Mapa persistente: \`${PAIRS.length}\` pares`,
+      `╰─────────────────────`,
     );
 
     const statusText = statusResult?.status ?? null;
@@ -1078,7 +1275,7 @@ export default {
         `╭─〔 💼 *BUSINESS* 〕`,
         ...(bizProfile.category ? [`┃ 🏷️ ${bizProfile.category}`] : []),
         ...(bizProfile.description ? [`┃ 📝 ${String(bizProfile.description).slice(0, 200)}`] : []),
-        `╰─────────────────────`
+        `╰─────────────────────`,
       );
     }
 
@@ -1088,23 +1285,29 @@ export default {
       `┃ ✅ ${okCount} · ➖ ${missCount} · ⚠️ ${errCount} · ⏭️ ${skipCount}`,
       `┃`,
       ...rows.map((r) => `┃ ${r.n}. ${ICONS[r.status]} ${r.label}${r.note ? ` — _${r.note}_` : ""}`),
-      `╰─────────────────────`
+      `╰─────────────────────`,
     );
 
     if (networkDown) {
       lines.push(
         ``,
-        `🚨 *La red del socket no responde*: ${errCount} motores murieron por timeout y ninguno de red devolvió nada.`,
-        `Reinicia el bot o reconecta la sesión; con el IQ caído ningún método remoto puede funcionar.`,
-        `Los motores locales (archivos, caché, contactos) sí seguirán sirviendo.`
+        `🚨 *La red IQ del socket está inestable:* ${errCount} motores dieron timeout. Los motores locales siguen operando.`,
       );
     }
 
     if (!pn) {
-      lines.push(``, `💡 \`lid --forcar ${lid ? lidJid(lid) : rawInput}\` · \`lid --diag\` para probar el socket.`);
-      if (watchArmed) lines.push(`👂 Escucha activa 180 s: te aviso aquí si aparece.`);
+      lines.push(
+        ``,
+        `ℹ️ *Límite real de Meta:* WhatsApp bloquea consultas inversas \`LID → número\` si el usuario no compartió su teléfono con tu sesión.`,
+      );
+      if (watchArmed) {
+        lines.push(`👂 *Escucha activa 5 min:* apenas ese LID escriba o reaccione en cualquier grupo de tus bots/subbots, te mando su número aquí.`);
+      } else {
+        lines.push(`💡 Usa \`lid --forcar ${lid ? lidJid(lid) : rawInput}\` para activar la escucha en vivo en todos tus bots.`);
+      }
     }
 
+    stopPendingFlush();
     if (pn) await react("✅").catch(() => undefined);
     else await react("⚠️").catch(() => undefined);
 
