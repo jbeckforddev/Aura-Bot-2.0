@@ -5,10 +5,12 @@ import { DL_CONFIG } from "../../config.ts";
 import { toSticker } from "../../core/stickerUtils.ts";
 import { applyStickerMetadata } from "../../core/stickerUtils.ts";
 import { t } from "../../src/langs/index.ts";
+import { withAlyaKeyFallback } from "../../core/alyaKeyManager.ts";
 
 
 async function getSticker(url: URL): Promise<Buffer> {
-  const response = await request(url, { signal: AbortSignal.timeout(60000) });
+  return withAlyaKeyFallback(url, async (keyedUrl) => {
+  const response = await request(keyedUrl, { signal: AbortSignal.timeout(60000) });
   if (response.statusCode < 200 || response.statusCode >= 300)
     throw new Error(`HTTP ${response.statusCode}`);
   const raw = Buffer.from(await response.body.arrayBuffer());
@@ -20,6 +22,7 @@ async function getSticker(url: URL): Promise<Buffer> {
     return Buffer.from(String(payload).replace(/^data:[^,]+,/, ""), "base64");
   }
   return raw;
+  });
 }
 
 export default {
