@@ -8,6 +8,7 @@ import {
 } from "../../core/stickerUtils.ts";
 import { request } from "undici";
 import { t } from "../../src/langs/index.ts";
+import { withAlyaKeyFallback } from "../../core/alyaKeyManager.ts";
 
 
 export default {
@@ -24,15 +25,12 @@ export default {
       url.searchParams.set("emoji1", emojis[0]);
       url.searchParams.set("emoji2", emojis[1]);
       url.searchParams.set("key", DL_CONFIG.alya.API_KEY);
-      const response = await request(url, {
-        signal: AbortSignal.timeout(60000),
+      const raw = await withAlyaKeyFallback(url, async (keyedUrl) => {
+        const response = await request(keyedUrl, { signal: AbortSignal.timeout(60000) });
+        if (response.statusCode < 200 || response.statusCode >= 300) throw new Error(`HTTP ${response.statusCode}`);
+        return Buffer.from(await response.body.arrayBuffer());
       });
-      if (response.statusCode < 200 || response.statusCode >= 300)
-        throw new Error(`HTTP ${response.statusCode}`);
-      const output = await toSticker(
-        Buffer.from(await response.body.arrayBuffer()),
-        false,
-      );
+      const output = await toSticker(raw, false);
       const finalSticker = await applyStickerMetadata(
         output,
         db,
