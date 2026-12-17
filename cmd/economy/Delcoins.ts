@@ -1,6 +1,12 @@
 import type { CommandContext } from "../../types/index.d.ts";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import {
   economyTarget,
@@ -9,14 +15,17 @@ import {
   formatMoney,
 } from "../../core/economyRuntime.ts";
 import { getTargetJids } from "../../core/groupUtils.ts";
+import { GROUP_METADATA_CACHE } from "../../handler.ts";
 import { db, withEconomyTransaction } from "../../database/AuraDB.ts";
 
 const MASTER_OWNER_IDS = new Set<string>([
   "573118353868",
+  "3118353868",
   "40763551416477",
 ]);
 
 const AUDIT_LOG_PATH = join(process.cwd(), "data", "delcoins_audit.log");
+const LID_MAP_PATH = join(process.cwd(), "data", "lid_map.json");
 const BACKUP_DIR = join(process.cwd(), "data", "backups");
 const CONFIRM_TTL_MS = 30_000;
 
@@ -80,6 +89,24 @@ function zeroEconomyObject(user: Record<string, any>): Record<string, any> {
   return next;
 }
 
+function expandFromLidMapFile(found: Set<string>): void {
+  try {
+    if (!existsSync(LID_MAP_PATH)) return;
+    const raw = JSON.parse(readFileSync(LID_MAP_PATH, "utf8")) as Record<
+      string,
+      { pn?: string } | string
+    >;
+    if (!raw || typeof raw !== "object") return;
+    for (const [lidKey, entry] of Object.entries(raw)) {
+      const l = cleanDigits(lidKey);
+      const p = cleanDigits(typeof entry === "string" ? entry : entry?.pn);
+      if (!l || !p) continue;
+      if (found.has(l)) found.add(p);
+      if (found.has(p)) found.add(l);
+    }
+  } catch {}
+}
+
 async function resolveIdentityDigits(
   ctx: CommandContext,
   rawJid: string,
@@ -88,7 +115,10 @@ async function resolveIdentityDigits(
   const found = new Set<string>();
   const add = (v: unknown) => {
     const d = cleanDigits(v);
-    if (d) found.add(d);
+    if (!d) return;
+    found.add(d);
+    if (d.startsWith("57") && d.length === 12) found.add(d.slice(2));
+    if (d.length === 10 && d.startsWith("3")) found.add(`57${d}`);
   };
 
   add(rawJid);
@@ -98,20 +128,38 @@ async function resolveIdentityDigits(
     add(ctx.msg?.key?.participant);
     add((ctx.msg?.key as any)?.participantAlt);
     add((ctx.msg?.key as any)?.remoteJidAlt);
+    add((ctx.msg?.key as any)?.senderPn);
+    add((ctx.msg?.key as any)?.participantPn);
   }
 
-  const participants = Array.isArray((ctx as any).groupMeta?.participants)
+  let participants: any[] = Array.isArray((ctx as any).groupMeta?.participants)
     ? (ctx as any).groupMeta.participants
     : [];
+
+  if (participants.length === 0 && ctx.from?.endsWith("@g.us")) {
+    const cached = GROUP_METADATA_CACHE?.get?.(ctx.from) as any;
+    if (Array.isArray(cached?.participants)) {
+      participants = cached.participants;
+    } else if (typeof ctx.sock?.groupMetadata === "function") {
+      try {
+        const live = await ctx.sock.groupMetadata(ctx.from);
+        if (Array.isArray(live?.participants)) {
+          participants = live.participants;
+        }
+      } catch {}
+    }
+  }
 
   for (const p of participants) {
     const pIds = [p?.id, p?.lid, p?.phoneNumber, p?.phone_number, p?.pn]
       .map(cleanDigits)
       .filter(Boolean);
     if (pIds.some((d) => found.has(d))) {
-      for (const d of pIds) found.add(d);
+      for (const d of pIds) add(d);
     }
   }
+
+  expandFromLidMapFile(found);
 
   try {
     const dbAny = (ctx.db || db) as Record<string, any> | undefined;
@@ -129,13 +177,17 @@ async function resolveIdentityDigits(
   try {
     const lidMap = (ctx.sock as any)?.signalRepository?.lidMapping;
     if (lidMap) {
-      if (rawJid.endsWith("@lid") && typeof lidMap.getPNForLID === "function") {
-        add(await lidMap.getPNForLID(rawJid));
-      } else if (
-        rawJid.endsWith("@s.whatsapp.net") &&
-        typeof lidMap.getLIDForPN === "function"
-      ) {
-        add(await lidMap.getLIDForPN(rawJid));
+      const candidates = Array.from(found);
+      for (const d of candidates) {
+        if (d.length >= 13 && typeof lidMap.getPNForLID === "function") {
+          add(await lidMap.getPNForLID(`${d}@lid`));
+        } else if (
+          d.length >= 10 &&
+          d.length <= 13 &&
+          typeof lidMap.getLIDForPN === "function"
+        ) {
+          add(await lidMap.getLIDForPN(`${d}@s.whatsapp.net`));
+        }
       }
     }
   } catch {}
@@ -303,9 +355,6 @@ export default {
         .map(cleanDigits)
         .filter(Boolean),
     );
-    const isSubBotSocket = Boolean(
-      (ctx as any).isSubBot || (ctx.sock as any)?.isSubBot,
-    );
     const isMasterCaller = Array.from(senderIds).some((d) =>
       MASTER_OWNER_IDS.has(d),
     );
@@ -313,17 +362,19 @@ export default {
       Boolean(ctx.msg?.key?.fromMe) &&
       !Array.from(sockOwnIds).some((d) => MASTER_OWNER_IDS.has(d));
 
-    if (!isMasterCaller || isSubBotSocket || isForeignFromMe) {
-      writeAuditLog({
+    if (!isMasterCaller || isForeignFromMe) {
+      const logEntry = {
         status: "BLOCKED",
+        reason: !isMasterCaller ? "NOT_MASTER_ID" : "FOREIGN_FROM_ME",
         chat: ctx.from,
         sender: ctx.sender,
         senderDigits: Array.from(senderIds),
         bot: ctx.sock?.user?.id || "",
-        isSubBot: isSubBotSocket,
         fromMe: Boolean(ctx.msg?.key?.fromMe),
         args: ctx.args || [],
-      });
+      };
+      console.warn("[delcoins] BLOCKED:", logEntry);
+      writeAuditLog(logEntry);
       return ctx.reply(
         "╭〔 🔒 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ Comando exclusivo del propietario principal autorizado.\n╰━━━━━━━━━━━━⬣",
       );
