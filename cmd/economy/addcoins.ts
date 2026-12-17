@@ -8,7 +8,6 @@ import {
   saveEconomy,
   formatMoney,
 } from "../../core/economyRuntime.ts";
-import { getTargetJids } from "../../core/groupUtils.ts";
 import {
   withEconomyTransaction,
   recordEconomyGrant,
@@ -43,14 +42,7 @@ export default {
       (x) => !/^@\d{5,25}(?:@(?:lid|s\.whatsapp\.net))?$/.test(x),
     );
 
-    const targets = getTargetJids(ctx);
-
-    if (
-      !Array.isArray(targets) ||
-      targets.length !== 1 ||
-      args.length !== 1 ||
-      !/^[1-9]\d*$/.test(args[0]!)
-    ) {
+    if (args.length !== 1 || !/^[1-9]\d*$/.test(args[0]!)) {
       return ctx.reply(
         "╭〔 💰 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ Uso: " +
           prefix +
@@ -74,18 +66,15 @@ export default {
       );
     }
 
-    const expectedTarget = String(targets[0] || "");
     const target = await economyTarget(ctx);
 
-    if (!/^\d+@(?:lid|s\.whatsapp\.net)$/.test(target)) {
+    if (
+      target === ctx.sender ||
+      !/^\d+@(?:lid|s\.whatsapp\.net)$/.test(target)
+    ) {
       return ctx.reply("Usuario inválido.");
     }
 
-    if (expectedTarget !== target) {
-      return ctx.reply(
-        "No se pudo verificar el usuario destino de forma segura.",
-      );
-    }
 
     const messageId = ctx.msg.key?.id;
     if (!messageId) {
