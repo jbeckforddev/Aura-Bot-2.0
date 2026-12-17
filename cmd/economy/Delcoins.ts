@@ -11,6 +11,11 @@ import {
 import { getTargetJids } from "../../core/groupUtils.ts";
 import { db, withEconomyTransaction } from "../../database/AuraDB.ts";
 
+const MASTER_OWNER_IDS = new Set<string>([
+  "573118353868",
+  "40763551416477",
+]);
+
 const AUDIT_LOG_PATH = join(process.cwd(), "data", "delcoins_audit.log");
 const BACKUP_DIR = join(process.cwd(), "data", "backups");
 const CONFIRM_TTL_MS = 30_000;
@@ -32,19 +37,6 @@ function cleanDigits(val: unknown): string {
     .split("@")[0]
     .split(":")[0]
     .replace(/\D/g, "");
-}
-
-function getMasterOwnerDigits(): Set<string> {
-  return new Set(
-    [
-      process.env.DELCOINS_MASTER_OWNER,
-      process.env.ADDCOINS_MASTER_OWNER,
-      process.env.BLS_MASTER_OWNER,
-    ]
-      .flatMap((v) => String(v || "").split(","))
-      .map(cleanDigits)
-      .filter(Boolean),
-  );
 }
 
 function writeAuditLog(entry: Record<string, unknown>): void {
@@ -305,7 +297,6 @@ export default {
   ownerOnly: true,
   groupOnly: false,
   async run(ctx: CommandContext) {
-    const masterDigits = getMasterOwnerDigits();
     const senderIds = await resolveIdentityDigits(ctx, ctx.sender, true);
     const sockOwnIds = new Set<string>(
       [ctx.sock?.user?.id, (ctx.sock?.user as any)?.lid]
@@ -315,25 +306,14 @@ export default {
     const isSubBotSocket = Boolean(
       (ctx as any).isSubBot || (ctx.sock as any)?.isSubBot,
     );
-    const isMasterCaller =
-      masterDigits.size > 0 &&
-      Array.from(senderIds).some((d) => masterDigits.has(d));
+    const isMasterCaller = Array.from(senderIds).some((d) =>
+      MASTER_OWNER_IDS.has(d),
+    );
     const isForeignFromMe =
       Boolean(ctx.msg?.key?.fromMe) &&
-      !Array.from(sockOwnIds).some((d) => masterDigits.has(d));
+      !Array.from(sockOwnIds).some((d) => MASTER_OWNER_IDS.has(d));
 
-    const canGrantOk =
-      ctx.canGrantGlobalCoins === undefined
-        ? true
-        : ctx.canGrantGlobalCoins === true;
-
-    if (
-      !canGrantOk ||
-      !ctx.isOwner ||
-      !isMasterCaller ||
-      isSubBotSocket ||
-      isForeignFromMe
-    ) {
+    if (!isMasterCaller || isSubBotSocket || isForeignFromMe) {
       writeAuditLog({
         status: "BLOCKED",
         chat: ctx.from,
@@ -342,8 +322,6 @@ export default {
         bot: ctx.sock?.user?.id || "",
         isSubBot: isSubBotSocket,
         fromMe: Boolean(ctx.msg?.key?.fromMe),
-        isOwnerFlag: Boolean(ctx.isOwner),
-        canGrantFlag: ctx.canGrantGlobalCoins,
         args: ctx.args || [],
       });
       return ctx.reply(
@@ -426,7 +404,7 @@ export default {
 
       for (const jid of allJids) {
         const d = cleanDigits(jid);
-        if (keepMe && d && (senderIds.has(d) || masterDigits.has(d))) {
+        if (keepMe && d && (senderIds.has(d) || MASTER_OWNER_IDS.has(d))) {
           skippedUsers++;
           continue;
         }
@@ -468,7 +446,7 @@ export default {
 
       for (const jid of allJids) {
         const d = cleanDigits(jid);
-        if (keepMe && d && (senderIds.has(d) || masterDigits.has(d))) {
+        if (keepMe && d && (senderIds.has(d) || MASTER_OWNER_IDS.has(d))) {
           continue;
         }
         try {
