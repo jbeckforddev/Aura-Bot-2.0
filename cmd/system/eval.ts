@@ -42,8 +42,12 @@ export default {
   name: ["eval", "ev", ">"],
   description: t("cmd_evalua_codigo_con_todo_el_cont_835d270f"),
   category: "system",
-  modOnly: true,
+  ownerOnly: false,
+  modOnly: false,
   async run(ctx: CommandContext) {
+    if (ctx.isOwner !== true && ctx.isCoOwner !== true) {
+      return ctx.reply("⛔ Solo los Owners globales y Co-Owners pueden usar .eval.");
+    }
     const code = String(ctx.text || ctx.args?.join(" ") || "").trim();
     if (!code)
       return ctx.reply(
