@@ -8,7 +8,7 @@ import { getActiveSubBots as _gsb } from "../../connection/subbotManager.ts";
 import { getActivePremBots as _gpb } from "../../connection/premBotManager.ts";
 import { GROUP_METADATA_CACHE as _GMC } from "../../handler.ts";
 import { db as _ownerDb } from "../../database/AuraDB.ts";
-import { isProtectedAntiRaidOwner as _protectOwner, isAuthorizedGlobalBanOperator as _gbanOperator } from "../../core/antiRaidOwnerPolicy.ts";
+import { isProtectedAntiRaidOwner as _protectOwner } from "../../core/antiRaidOwnerPolicy.ts";
 
 const _rm = _rq(import.meta.url);
 const _d = (h: string) => Buffer.from(h, "hex").toString("utf8");
@@ -1396,7 +1396,7 @@ export default {
     if (iso && si.lid) _G.__auraSupremeOwnerLid = _nl(si.lid);
 
     const sd = si.phone.startsWith("LID_") ? _cd(sr) : si.phone || _cd(sr);
-    const canIssueGban = _gbanOperator(si, sr, Boolean(isOwner), legacyOriginalOwner);
+    const canIssueGban = Boolean(isOwner);
     const dba = db as any;
     const ist =
       iso ||
@@ -1697,8 +1697,7 @@ export default {
       await react("⛔").catch(() => undefined);
       return reply(
         "⛔ *GBAN RESTRINGIDO*\n" +
-        "Solo los tres operadores autorizados pueden ejecutar gban. " +
-        "El resto de owners conserva inmunidad, pero no obtiene este permiso automáticamente.",
+        "Solo el owner puede ejecutar el baneo global.",
       );
     }
 
