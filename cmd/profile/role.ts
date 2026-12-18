@@ -2,23 +2,34 @@ import type { CommandContext } from "../../types/index.d.ts";
 import { profileTarget } from "../../core/profileConfig.ts";
 
 export default {
-  name: ["role", "getrole", "myrole"],
+  name: ["role"],
   description: "Muestra el rango efectivo de tu cuenta o de un usuario mencionado/respondido.",
   category: "profile",
   async run(ctx: CommandContext) {
     const target = await profileTarget(ctx);
     const roles = ctx.db.hasRoles(target, ["owner", "coowner", "mod", "premium"]);
     const role = roles.owner
-      ? "Owner"
+      ? "OWNER"
       : roles.coowner
-        ? "Co-Owner"
+        ? "CO-OWNER"
         : roles.mod
-          ? "Moderador"
+          ? "MODERADOR"
           : roles.premium
             ? "VIP"
-            : "Usuario";
+            : "USUARIO";
     const isSelf = target === ctx.sender;
-    const text = `🛡️ Rol de ${isSelf ? "tu cuenta" : "@" + target.split("@")[0]}: *${role}*`;
-    return ctx.reply(isSelf ? text : { text, mentions: [target] });
+    const subject = isSelf ? "Tu cuenta" : "@" + target.split("@")[0];
+
+    return ctx.reply({
+      text: [
+        "╭〔 🛡️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣",
+        "┃ 𝐂𝐎𝐍𝐒𝐔𝐋𝐓𝐀 𝐃𝐄 𝐑𝐀𝐍𝐆𝐎",
+        "╰━━━━━━━━━━━━⬣",
+        "┃ 👤 Cuenta: " + subject,
+        "┃ ✦ Rango: *" + role + "*",
+        "╰〔 ⚡ 𝐒𝐘𝐒𝐓𝐄𝐌 〕⬣",
+      ].join("\n"),
+      ...(isSelf ? {} : { mentions: [target] }),
+    });
   },
 };
