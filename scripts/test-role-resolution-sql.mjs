@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { stripTypeScriptTypes } from "node:module";
 import { readFileSync } from "node:fs";
+import {
+  consumeOwnerRoleConfirmation,
+  requestOwnerRoleConfirmation,
+} from "../core/ownerRoleConfirmation.ts";
 
 const source = readFileSync(new URL("../database/AuraDB.ts", import.meta.url), "utf8");
 const start = source.indexOf("function getUserRows(");
@@ -92,4 +96,17 @@ test("el Owner principal recupera admin con una interacción y ante una degradac
     assert.match(manager, /isSupremeOwnerIdentity/);
     assert.match(manager, /groupParticipantsUpdate\(id, \[participantId\], "promote"\)/);
   }
+});
+
+test("la confirmación de Owner es temporal, individual y de un solo uso", () => {
+  const actor = "owner-confirmation-test";
+  const target = "5215551234567@s.whatsapp.net";
+  assert.equal(consumeOwnerRoleConfirmation(actor, target, 1_000), false);
+  assert.equal(requestOwnerRoleConfirmation(actor, target, 1_000), true);
+  assert.equal(consumeOwnerRoleConfirmation("otro-owner", target, 2_000), false);
+  assert.equal(consumeOwnerRoleConfirmation(actor, "5215557654321@s.whatsapp.net", 2_000), false);
+  assert.equal(consumeOwnerRoleConfirmation(actor, target, 2_000), true);
+  assert.equal(consumeOwnerRoleConfirmation(actor, target, 2_001), false);
+  assert.equal(requestOwnerRoleConfirmation(actor, target, 3_000), true);
+  assert.equal(consumeOwnerRoleConfirmation(actor, target, 63_000), false);
 });
