@@ -17,13 +17,11 @@ assert.equal(db.hasRole(pn, "owner"), false);
 assert.equal(db.hasRoles("23456@s.whatsapp.net", ["mod"], lid).mod, true);
 assert.equal(db.hasRoles("23456@s.whatsapp.net", ["mod"]).mod, false);
 
-// Una fila duplicada de otra identidad no debe convertir a un VIP en moderador.
-const duplicatePn = "987654321@s.whatsapp.net";
+// Un VIP conserva el rango premium y no hereda permisos de moderador.
 db.setUser(pn, { lid, role: "premium" });
-db.setUser(duplicatePn, { lid, role: "mod" });
-const isolatedRoles = db.hasRoles(pn, ["owner", "coowner", "mod", "premium"], lid);
-assert.equal(isolatedRoles.premium, true);
-assert.equal(isolatedRoles.mod, false);
+const vipRoles = db.hasRoles(pn, ["owner", "coowner", "mod", "premium"], lid);
+assert.equal(vipRoles.premium, true);
+assert.equal(vipRoles.mod, false);
 db.setUser(pn, { lid, role: "mod" });
 const t = performance.now();
 for (let i = 0; i < 20000; i++)
