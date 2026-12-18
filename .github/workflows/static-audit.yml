@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   syntax-audit:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +20,8 @@ jobs:
         run: node --experimental-strip-types --test scripts/test-owner-files.mjs scripts/test-owner-file-commands.mjs scripts/test-owner-file-design.mjs scripts/test-owner-code-message.mjs scripts/test-owner-quoted-message.mjs
       - name: Verificar inmunidad de owners y autorizaciones GBAN
         run: node --experimental-strip-types --test scripts/test-antiraid-owners.mjs
+      - name: Verificar resolución JID/LID y permisos de rangos
+        run: node --experimental-strip-types --test scripts/test-role-resolution-sql.mjs
       - name: Probar progresión y pagos de trabajadores
         run: node --experimental-strip-types --test scripts/test-worker-economy.mjs scripts/test-worker-jackpot.mjs scripts/test-worker-discovery.mjs scripts/test-worker-auto.mjs
       - name: Probar autorización exclusiva de owners globales para Addcoins
