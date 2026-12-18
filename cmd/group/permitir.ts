@@ -11,24 +11,26 @@ function contextInfo(ctx: CommandContext): any {
   );
 }
 
-function auraMessage(title: string, detail: string): string {
+function auraMessage(title: string, lines: string[]): string {
   return [
-    `╭〔 ${fytBold("AURA REED")} 〕⬣`,
-    `┃ ${fytBold(title)}`,
-    `┃ • ${detail}`,
-    `╰━━〔 ⚡ ${fytBold("GROUP SYSTEM")} 〕━━⬣`,
+    `╭〔 🔐 ${fytBold("𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃")} 〕⬣`,
+    `┃ ❯ ${fytBold(title)}`,
+    ...lines.map((line) => `┃ > ${line}`),
+    `╰━━━━━━━━━━━━⬣`,
   ].join("\n");
 }
 
 export default {
   name: ["permitir"],
   category: "group",
-  description: "Permite a un usuario compartir enlaces y estados durante 5 minutos.",
-  usage: ".permitir (respondiendo al mensaje del usuario) | .permitir @usuario",
+  description: "Concede a un usuario permiso para compartir enlaces y estados durante 5 minutos.",
+  usage: ".permitir (respondiendo al mensaje) | .permitir @usuario",
   groupOnly: true,
   async run(ctx: CommandContext) {
     if (!ctx.isAdmin) {
-      return ctx.reply(auraMessage("SIN PERMISOS", "Solo los administradores del grupo pueden conceder este permiso."));
+      return ctx.reply(auraMessage("SIN PERMISOS", [
+        "Solo los administradores del grupo pueden conceder permisos temporales.",
+      ]));
     }
 
     const info = contextInfo(ctx);
@@ -36,18 +38,26 @@ export default {
     const target = mentioned[0] || info.participant;
 
     if (!target || target === ctx.from) {
-      return ctx.reply(auraMessage("CÓMO USAR", "Responde al mensaje del usuario que pide permiso o menciona su cuenta."));
+      return ctx.reply(auraMessage("CÓMO USAR .PERMITIR", [
+        "Para autorizar a alguien, responde a su mensaje con .permitir.",
+        "También puedes escribir .permitir @usuario para autorizarlo directamente.",
+        "El permiso permite compartir enlaces y estados durante 5 minutos.",
+      ]));
     }
 
     grantTemporaryGroupPermissionDirect(ctx.from, target, "both");
 
     await ctx.sock.sendMessage(ctx.from, {
-      text: auraMessage("PERMISO CONCEDIDO", "Puede compartir enlaces y estados durante 5 minutos."),
+      text: auraMessage("PERMISO CONCEDIDO", [
+        "El usuario puede compartir enlaces y estados durante 5 minutos.",
+      ]),
       mentions: [target],
     });
 
     return ctx.sock.sendMessage(target, {
-      text: auraMessage("PERMISO CONCEDIDO", "Puedes compartir enlaces y estados en el grupo durante 5 minutos."),
+      text: auraMessage("PERMISO CONCEDIDO", [
+        "Puedes compartir enlaces y estados en este grupo durante 5 minutos.",
+      ]),
     });
   },
 };
