@@ -304,7 +304,7 @@ export default {
 
       if (sent?.key) {
         await sock
-          .sendMessage(from, { text, edit: sent.key }, { quoted: msg as unknown as WAMessage })
+          .sendMessage(from, { text, edit: sent.key })
           .catch(() => undefined);
       }
 
