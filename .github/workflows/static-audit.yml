@@ -6,6 +6,12 @@ on:
 permissions:
   contents: read
 jobs:
+  runner-probe:
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    steps:
+      - name: Confirmar asignacion de runner independiente
+        run: echo "runner-assigned"
   syntax-audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
