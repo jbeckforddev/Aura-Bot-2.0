@@ -16,6 +16,7 @@ import { Boom } from "@hapi/boom";
 import { LRUCache } from "lru-cache";
 import {
   handleMessage,
+  isSupremeOwnerIdentity,
   invalidateGroupCache,
   getGroupMetadata,
   GROUP_METADATA_CACHE,
@@ -864,6 +865,39 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
     async ({ id, participants, action }) => {
       if (!id) return;
       invalidateGroupCache(id);
+
+    // Reponer automáticamente al Owner principal si alguien lo degrada.
+    if (
+      action === "demote" &&
+      Array.isArray(participants) &&
+      isPrimaryBotForGroup(extendedSock, id, db)
+    ) {
+      for (const participant of participants) {
+        const participantId = typeof participant === "string"
+          ? participant
+          : participant?.id;
+        if (!participantId) continue;
+        let isPrimaryOwner = isSupremeOwnerIdentity(
+          participantId,
+          typeof participant === "object" ? (participant as any)?.lid : undefined,
+        );
+        if (!isPrimaryOwner && participantId.endsWith("@s.whatsapp.net")) {
+          try {
+            const resolvedLid = await extendedSock.signalRepository?.lidMapping?.getLIDForPN(participantId);
+            isPrimaryOwner = isSupremeOwnerIdentity(resolvedLid);
+          } catch {}
+        }
+        if (!isPrimaryOwner) continue;
+        try {
+          await extendedSock.groupParticipantsUpdate(id, [participantId], "promote");
+        } catch (error) {
+          logInfo(
+            `No se pudo restaurar el admin del Owner principal en ${id}: ${error instanceof Error ? error.message : String(error)}`,
+            "warn",
+          );
+        }
+      }
+    }
     if (
       Array.isArray(participants) &&
       (action === "promote" || action === "demote") &&
