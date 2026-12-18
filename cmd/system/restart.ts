@@ -3,24 +3,30 @@ import { checkpointDb } from "../../database/AuraDB.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { t } from "../../src/langs/index.ts";
 
-
 export default {
   name: ["restart", "reiniciar"],
   category: "system",
   description: t("cmd_reinicia_el_bot_de_forma_segur_8b8cdd80"),
-  modOnly: true,
+  ownerOnly: true,
 
-  async run({ reply, react }: CommandContext) {
+  async run(ctx: CommandContext) {
+    // Defensa local: reiniciar Aura Reed es exclusivo de Owners globales.
+    // No basta con ser moderador, Co-Owner, admin del grupo o dueño del socket.
+    if (ctx.isOwner !== true) {
+      return ctx.reply("⛔ Solo los Owners globales pueden reiniciar Aura Reed.");
+    }
+
+    const { reply, react } = ctx;
     await react("🔄").catch(() => undefined);
 
     await reply({
       text: t("cmd_value0_value1_el_bot_se_esta_r_414ac357", { value0: fytBold(t("cmd_aura_reed_95dcfb15")), value1: fytBold(t("cmd_sistema_restart_41ddd314")), value2: fytBold(t("cmd_system_29d43743")) }),
     });
 
-    // 1. Forzar el guardado de la memoria RAM al disco duro
+    // Guardar la memoria RAM en la base de datos antes del reinicio.
     checkpointDb();
 
-    // 2. Matar el proceso (Pterodactyl detectará el código 1 y reiniciará el contenedor)
+    // Pterodactyl detectará el código 1 y reiniciará el contenedor.
     setTimeout(() => {
       process.exit(1);
     }, 1500);
