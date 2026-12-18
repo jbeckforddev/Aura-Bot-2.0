@@ -1300,6 +1300,8 @@ async function handleMessageInternal(
       receivedAt,
       from,
       sender,
+      senderLid,
+      rawSenderLid,
       senderNum,
       botJid,
       botLabel,
