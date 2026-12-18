@@ -22,7 +22,7 @@ jobs:
         run: node --experimental-strip-types --test scripts/test-antiraid-owners.mjs
       - name: Probar progresión y pagos de trabajadores
         run: node --experimental-strip-types --test scripts/test-worker-economy.mjs scripts/test-worker-jackpot.mjs scripts/test-worker-discovery.mjs scripts/test-worker-auto.mjs
-      - name: Probar autorización exclusiva de owners globales para Addcoins
+      - name: Probar eliminación de Addcoins y resetcoins exclusivo del Owner global
         run: node --experimental-strip-types --test scripts/test-global-coin-owner.mjs
       - name: Probar recibos y transacciones Worker con SQLite aislado
         run: node --experimental-strip-types --test scripts/test-worker-sql.mjs scripts/test-worker-auto-sql.mjs
