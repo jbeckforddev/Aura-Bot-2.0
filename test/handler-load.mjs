@@ -16,11 +16,22 @@ assert.equal(db.hasRole(lid, "mod"), true);
 assert.equal(db.hasRole(pn, "owner"), false);
 assert.equal(db.hasRoles("23456@s.whatsapp.net", ["mod"], lid).mod, true);
 assert.equal(db.hasRoles("23456@s.whatsapp.net", ["mod"]).mod, false);
+
+// Una fila duplicada de otra identidad no debe convertir a un VIP en moderador.
+const duplicatePn = "987654321@s.whatsapp.net";
+db.setUser(pn, { lid, role: "premium" });
+db.setUser(duplicatePn, { lid, role: "mod" });
+const isolatedRoles = db.hasRoles(pn, ["owner", "coowner", "mod", "premium"], lid);
+assert.equal(isolatedRoles.premium, true);
+assert.equal(isolatedRoles.mod, false);
+db.setUser(pn, { lid, role: "mod" });
 const t = performance.now();
 for (let i = 0; i < 20000; i++)
   db.hasRoles(pn, ["owner", "coowner", "mod", "premium"], lid);
 console.log("roles ms", performance.now() - t);
-const { handleMessage, GROUP_METADATA_CACHE, flushPendingContacts } = await import("../handler.ts");
+const { handleMessage, GROUP_METADATA_CACHE, flushPendingContacts, isSupremeOwnerIdentity } = await import("../handler.ts");
+assert.equal(isSupremeOwnerIdentity("5163322441896@lid"), true);
+assert.equal(isSupremeOwnerIdentity("5163322441897@lid"), false);
 const group = "12345@g.us";
 const participants = Array.from({ length: 500 }, (_, i) => ({
   id: i + "@s.whatsapp.net",
