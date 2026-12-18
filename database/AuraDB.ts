@@ -2067,21 +2067,40 @@ export const db: IDatabase = {
   },
 
   hasRoles(jid: string, roles: string[], lid?: string) {
-    // Una identidad vinculada puede tener filas antiguas duplicadas por JID/LID.
-    // El rol de la fila canónica/prioritaria prevalece; no se mezclan rangos
-    // de cuentas distintas mediante users.some().
-    const user = getUserRow(jid, lid);
+    // Los rangos declarados en código son la fuente autoritativa y prevalecen
+    // sobre cualquier cambio persistido en AuraDB mediante setrole.
+    const configuredRoles = Array.isArray(globalThis.DEFAULT_USER_ROLES)
+      ? globalThis.DEFAULT_USER_ROLES
+      : [];
+    const configured = configuredRoles.find((entry) => {
+      const configuredJid = String(entry?.jid ?? "").trim();
+      const configuredLid = String(entry?.lid ?? "").trim();
+      return Boolean(
+        (configuredJid && normalizeJid(configuredJid) === normalizeJid(jid)) ||
+        (configuredLid && (configuredLid === lid || configuredLid === jid)),
+      );
+    });
+    const user = configured ? undefined : getUserRow(jid, lid);
+    const resolvedRole = configured?.role ?? user?.role ?? "user";
     return Object.fromEntries(
-      roles.map((role) => [
-        role,
-        hasRoleLevel(user?.role ?? "user", role),
-      ]),
+      roles.map((role) => [role, hasRoleLevel(resolvedRole, role)]),
     ) as Record<string, boolean>;
   },
 
   hasRole(jid: string, role: string, lid?: string) {
-    const user = getUserRow(jid, lid);
-    return hasRoleLevel(user?.role ?? "user", role);
+    const configuredRoles = Array.isArray(globalThis.DEFAULT_USER_ROLES)
+      ? globalThis.DEFAULT_USER_ROLES
+      : [];
+    const configured = configuredRoles.find((entry) => {
+      const configuredJid = String(entry?.jid ?? "").trim();
+      const configuredLid = String(entry?.lid ?? "").trim();
+      return Boolean(
+        (configuredJid && normalizeJid(configuredJid) === normalizeJid(jid)) ||
+        (configuredLid && (configuredLid === lid || configuredLid === jid)),
+      );
+    });
+    const user = configured ? undefined : getUserRow(jid, lid);
+    return hasRoleLevel(configured?.role ?? user?.role ?? "user", role);
   },
 
   setRole(jid: string, role: string) {
