@@ -32,7 +32,8 @@ export default {
     if (!isApproval) {
       const kind = kindFrom(action || "ambos");
       if (!kind) return ctx.reply("Uso: .permiso enlace | estado | ambos");
-      createGroupPermissionRequest(ctx.from, ctx.sender, kind);
+      const requesterIds = [ctx.sender, ctx.msg.key?.participant, (ctx.msg.key as any)?.participantAlt].filter((jid): jid is string => typeof jid === "string" && Boolean(jid));
+      for (const requesterId of new Set(requesterIds)) createGroupPermissionRequest(ctx.from, requesterId, kind);
       const admins = (ctx.groupMeta?.participants || [])
         .filter((p: any) => p.admin === "admin" || p.admin === "superadmin")
         .map((p: any) => clean(p.id || p.jid))
