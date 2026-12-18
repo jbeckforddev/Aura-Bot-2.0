@@ -6,17 +6,14 @@ import { t } from "../../src/langs/index.ts";
 export default {
   name: ["ruletarusa", "rr"],
   category: "games",
+  groupOnly: true,
+  botAdmin: true,
   description: t("cmd_juego_de_ruleta_rusa_1_de_6_pr_63648697"),
   async run(ctx: CommandContext) {
     const { reply, react, sock, from, msg } = ctx;
     
     const sender = msg.key.participant || msg.key.remoteJid;
     const isGroup = from.endsWith("@g.us");
-
-    if (!isGroup || !sender) {
-      return reply(t("cmd_value0_value1_abc43fce", { value0: fytBold(t("cmd_aura_reed_95dcfb15")), value1: fytBold(t("cmd_solo_grupos_89f57a2b")) }));
-    }
-
     const groupMetadata = await sock.groupMetadata(from).catch(() => null);
     if (!groupMetadata) return;
 
@@ -26,10 +23,6 @@ export default {
 
     const isBotAdmin = botParticipant?.admin === "admin" || botParticipant?.admin === "superadmin";
     const isSenderAdmin = senderParticipant?.admin === "admin" || senderParticipant?.admin === "superadmin";
-
-    if (!isBotAdmin) {
-      return reply(t("cmd_value0_value1_abc43fce", { value0: fytBold(t("cmd_aura_reed_95dcfb15")), value1: fytBold(t("cmd_necesito_ser_admin_964598c4")) }));
-    }
 
     if (isSenderAdmin) {
       return reply(t("cmd_value0_value1_5f1c8b4a", { value0: fytBold(t("cmd_aura_reed_95dcfb15")), value1: fytBold(t("cmd_admins_inmunes_1eb5c768")) }));
