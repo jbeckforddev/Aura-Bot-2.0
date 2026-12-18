@@ -732,6 +732,16 @@ export default {
   groupOnly: false,
   async run(ctx: CommandContext) {
     const { reply, react, db, msg, args, groupMeta, sock, from } = ctx;
+    const identityContext = ctx as CommandContext & {
+      senderLid?: string;
+      rawSenderLid?: string;
+    };
+    const senderJid = String(ctx.sender ?? "").trim();
+    const senderLid = String(
+      identityContext.senderLid ??
+      identityContext.rawSenderLid ??
+      (senderJid.endsWith("@lid") ? senderJid : "")
+    ).trim();
     const dbAny: any = db;
     const sockAny: any = sock;
     const startedAt = Date.now();
@@ -768,6 +778,14 @@ export default {
     } else if (textArgs.length) {
       rawInput = String(textArgs[0]);
       origin = "argumento";
+    }
+
+    if (!rawInput && senderLid) {
+      rawInput = senderLid;
+      origin = "tu cuenta";
+    } else if (!rawInput && senderJid) {
+      rawInput = senderJid;
+      origin = "tu cuenta";
     }
 
     if (!rawInput) {
@@ -919,24 +937,20 @@ export default {
     };
 
     await tryEngine("contexto del mensaje", async () => {
-      const candidates = [
-        contextInfo?.participantAlt,
-        contextInfo?.remoteJidAlt,
-        (msg as any)?.key?.remoteJidAlt,
-        (msg as any)?.key?.participantAlt,
-        (msg as any)?.key?.senderPn,
-        (msg as any)?.key?.participantPn,
-      ]
-        .filter(Boolean)
-        .map(String);
-      for (const candidate of candidates) {
-        const k = splitJid(candidate);
-        if ((k.kind === "pn" || k.kind === "hosted") && plausiblePn(k.user)) {
-          return { pn: k.user, lid: lid || (inputIsLid ? inputId : null), via: "contextInfo alt" };
-        }
-        if ((k.kind === "lid" || k.kind === "hosted.lid") && plausibleLid(k.user)) {
-          return { pn: null, lid: k.user, via: "contextInfo alt" };
-        }
+      // Solo se acepta el alternativo del participante citado y únicamente
+      // cuando el objetivo proviene de una respuesta. Nunca usar msg.key:
+      // esos alternativos pertenecen al emisor del comando.
+      if (origin !== "respuesta citada" || !contextInfo?.participant) return null;
+      const quoted = splitJid(String(contextInfo.participant));
+      if (digits(quoted.user) !== inputId) return null;
+      const candidate = String(contextInfo.participantAlt ?? "");
+      if (!candidate) return null;
+      const alternate = splitJid(candidate);
+      if (inputIsLid && (alternate.kind === "pn" || alternate.kind === "hosted") && plausiblePn(alternate.user)) {
+        return { pn: alternate.user, lid: inputId, via: "contextInfo participantAlt citado" };
+      }
+      if (inputIsPn && (alternate.kind === "lid" || alternate.kind === "hosted.lid") && plausibleLid(alternate.user)) {
+        return { pn: inputId, lid: alternate.user, via: "contextInfo participantAlt citado" };
       }
       return null;
     }, 3_000);
