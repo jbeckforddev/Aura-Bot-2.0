@@ -7,7 +7,7 @@ import {
 
 type Kind = "link" | "status" | "both";
 function clean(value: unknown): string {
-  return String(value || "").trim().replace(/:\\d+(?=@)/, "").toLowerCase();
+  return String(value || "").trim().replace(/:\d+(?=@)/, "").toLowerCase();
 }
 function contextInfo(ctx: CommandContext): any {
   return (ctx.msg.message?.extendedTextMessage as any)?.contextInfo ||
