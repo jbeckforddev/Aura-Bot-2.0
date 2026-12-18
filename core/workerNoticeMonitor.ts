@@ -19,7 +19,8 @@ function blocked(group:ReturnType<typeof db.getGroup>,sock:ExtendedWASocket,row:
   const categories=group.catBlocked??group.data?.catBlocked;
   const muted=group.mutedUsers??group.data?.mutedUsers;
   const names=["worker","workers","trabajadores"];
-  return Boolean(group.chatBanned||group.botOn===0||group.self||group.privateMode||group.adminMode||group.onlyAdmin
+  const workerDisabled=Number(((group.data as Record<string,unknown>|undefined)?.workerDisabled)??0)===1;
+  return Boolean(workerDisabled||group.chatBanned||group.botOn===0||group.self||group.privateMode||group.adminMode||group.onlyAdmin
     ||!isPrimaryBotForGroup(sock,row.group,db,group.primaryBot??null)
     ||(Array.isArray(restricted)&&restricted.some(v=>names.includes(String(v).trim().replace(/^\./,"").toLowerCase())))
     ||(Array.isArray(categories)&&categories.some(v=>String(v).toLowerCase()==="economy"))
