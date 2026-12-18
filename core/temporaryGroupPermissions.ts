@@ -1,4 +1,5 @@
-const TTL_MS = 5 * 60 * 1000;
+const REQUEST_TTL_MS = 5 * 60 * 1000;
+const GRANT_TTL_MS = 3 * 60 * 1000;
 type PermissionKind = "link" | "status" | "both";
 type Entry = { expiresAt: number; kind: PermissionKind };
 const grants = new Map<string, Entry>();
@@ -17,7 +18,7 @@ function alive<T extends { expiresAt: number }>(map: Map<string, T>, id: string)
   return value;
 }
 export function createGroupPermissionRequest(group: string, user: string, kind: PermissionKind): void {
-  requests.set(key(group, user), { kind, expiresAt: Date.now() + TTL_MS });
+  requests.set(key(group, user), { kind, expiresAt: Date.now() + REQUEST_TTL_MS });
 }
 export function findGroupPermissionRequest(group: string, user: string) {
   return alive(requests, key(group, user));
@@ -26,7 +27,7 @@ export function grantTemporaryGroupPermission(group: string, user: string, kind?
   const id = key(group, user);
   const request = alive(requests, id);
   if (!request) return false;
-  grants.set(id, { kind: kind || request.kind, expiresAt: Date.now() + TTL_MS });
+  grants.set(id, { kind: kind || request.kind, expiresAt: Date.now() + GRANT_TTL_MS });
   requests.delete(id);
   return true;
 }
@@ -35,7 +36,7 @@ export function grantTemporaryGroupPermissionDirect(
   user: string,
   kind: PermissionKind = "both",
 ): void {
-  grants.set(key(group, user), { kind, expiresAt: Date.now() + TTL_MS });
+  grants.set(key(group, user), { kind, expiresAt: Date.now() + GRANT_TTL_MS });
   requests.delete(key(group, user));
 }
 export function hasTemporaryGroupPermission(group: string, identities: unknown[], kind: "link" | "status"): boolean {
