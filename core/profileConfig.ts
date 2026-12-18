@@ -267,6 +267,16 @@ async function resolvePhoneJidsToLids(
 
 export async function sendProfilePreview(ctx: CommandContext, target: string) {
   const profile = getProfile(target, ctx.db);
+  const effectiveRoles = ctx.db.hasRoles(target, ["owner", "coowner", "mod", "premium"]);
+  profile.role = effectiveRoles.owner
+    ? "owner"
+    : effectiveRoles.coowner
+      ? "coowner"
+      : effectiveRoles.mod
+        ? "mod"
+        : effectiveRoles.premium
+          ? "premium"
+          : "user";
   const economy = economyUser(ctx, target);
   const { text, mentions } = formatProfile(target, {
     ...profile,
