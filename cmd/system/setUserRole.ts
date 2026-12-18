@@ -149,7 +149,7 @@ export default {
     if (changed === false) {
       return ctx.reply(auraRoleError("Este usuario tiene un rango protegido declarado en el código y no puede modificarse mediante setrole."));
     }
-        const targetUser = db.getUser(target);
+    const targetUser = db.getUser(target);
     const roleName = role === "coowner" ? "co-owner" : role === "premium" ? "VIP / Premium" : role;
     let text = t("cmd_value0_6d3379fd", { value0: fytBold(t("cmd_gestion_de_roles_c49fbdeb")) });
     text += t("cmd_value0_d3d0980d", { value0: fytBold(t("cmd_rol_actualizado_00d559ac")) });
