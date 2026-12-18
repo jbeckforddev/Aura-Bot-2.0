@@ -49,7 +49,7 @@ export default {
     const isGlobalOwner = ctx.isOwner === true;
     const isGlobalCoOwner = ctx.isCoOwner === true;
     if (!isGlobalOwner && !isGlobalCoOwner) {
-      return ctx.reply("⛔ Solo los Owners globales y Co-Owners pueden modificar rangos.");
+      return ctx.reply(auraRoleError("Solo los Owners globales y Co-Owners pueden modificar rangos."));
     }
 
     const invokedName = String(ctx.cmdName || "").toLowerCase();
@@ -72,7 +72,7 @@ export default {
 
     // El Owner principal es único: solo él puede asignar el rango Owner.
     if (role === "owner" && !isGlobalOwner) {
-      return ctx.reply("⛔ Solo el Owner principal puede asignar el rango Owner.");
+      return ctx.reply(auraRoleError("Solo el Owner principal puede asignar el rango Owner."));
     }
 
     if (!validRoles.includes(role) || !target) {
@@ -88,12 +88,12 @@ export default {
     ).trim().toLowerCase();
     const targetKey = target.trim().toLowerCase();
     if (targetKey === actor || (actorLid && targetKey === actorLid)) {
-      return ctx.reply("⛔ No puedes modificar tu propio rango. Solicita a otro Owner o Co-Owner que lo haga.");
+      return ctx.reply(auraRoleError("No puedes modificar tu propio rango. Solicita a otro Owner o Co-Owner que lo haga."));
     }
 
     const changed = db.setRole(target, role);
     if (changed === false) {
-      return ctx.reply("⛔ Este usuario tiene un rango protegido declarado en el código y no puede modificarse mediante setrole.");
+      return ctx.reply(auraRoleError("Este usuario tiene un rango protegido declarado en el código y no puede modificarse mediante setrole."));
     }
     const targetUser = db.getUser(target);
     const roleName = role === "coowner" ? "co-owner" : role === "premium" ? "VIP / Premium" : role;
