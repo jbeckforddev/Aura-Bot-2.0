@@ -913,11 +913,11 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
           const promoted = action === "promote";
           const actor = typeof author === "string" && author.trim() ? author.trim() : "";
           const actorLine = actor
-            ? `┃ Responsable: @${actor.split("@")[0]}\\n`
-            : "┃ Responsable: No identificado por WhatsApp\\n";
+            ? `┃ Responsable: @${actor.split("@")[0]}\n`
+            : "┃ Responsable: No identificado por WhatsApp\n";
           const mentions = actor ? [...targets, actor] : targets;
           await extendedSock.sendMessage(id, {
-            text: `╭〔 🔔 AURA REED 〕⬣\\n┃ ${promoted ? "⬆️ ADMINISTRADOR PROMOVIDO" : "⬇️ ADMINISTRADOR DEGRADADO"}\\n${actorLine}┃ Usuario(s): ${targets.map((jid) => "@" + jid.split("@")[0]).join(", ")}\\n╰〔 SYSTEM 〕⬣`,
+            text: `╭〔 🔔 AURA REED 〕⬣\n┃ ${promoted ? "⬆️ ADMINISTRADOR PROMOVIDO" : "⬇️ ADMINISTRADOR DEGRADADO"}\n${actorLine}┃ Usuario(s): ${targets.map((jid) => "@" + jid.split("@")[0]).join(", ")}\n╰〔 SYSTEM 〕⬣`,
             mentions: [...new Set(mentions)],
           });
         }
