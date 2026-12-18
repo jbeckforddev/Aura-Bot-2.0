@@ -66,7 +66,7 @@ export default {
     }
 
     const group = ctx.db.getGroup(ctx.from);
-    const warns = group.warns && typeof group.warns === "object" ? group.warns : {};
+    const warns = (group.warns && typeof group.warns === "object" ? group.warns : {}) as Record<string, WarnEntry[]>;
     const previousHistory = Array.isArray(warns[targetJid])
       ? [...warns[targetJid]]
       : Array.isArray(warns[rawTarget])
@@ -88,7 +88,7 @@ export default {
     if (rawTarget !== targetJid) delete nextWarns[rawTarget];
     const points = totalWarnPoints(history);
     const limit = Math.max(1, Number(group.warnLimit) || 3);
-    ctx.db.setGroup(ctx.from, { warns: nextWarns });
+    ctx.db.setGroup(ctx.from, { warns: nextWarns as any });
 
     if (points >= limit) {
       let removed = false;
@@ -99,7 +99,7 @@ export default {
         removed = false;
       }
       if (removed) {
-        ctx.db.setGroup(ctx.from, { warns: { ...nextWarns, [targetJid]: [] } });
+        ctx.db.setGroup(ctx.from, { warns: { ...nextWarns, [targetJid]: [] } as any });
         return ctx.reply({
           text: `⚠️ Límite de advertencias alcanzado. @${targetJid.split("@")[0]} acumuló ${points}/${limit} puntos y fue expulsado. Registro reiniciado.`,
           mentions: [targetJid],
