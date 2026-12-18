@@ -1297,7 +1297,7 @@ async function handleMessageInternal(
       prefix: usedPrefix ?? prefixes[0] ?? ".",
       modPrefix,
       isOwner,
-      canGrantGlobalCoins: cmdName === "addcoins" && canGrantGlobalCoins(senderRoles.owner),
+      canGrantGlobalCoins: cmdName === "resetcoins" && canGrantGlobalCoins(senderRoles.owner),
       isCoOwner,
       isMod,
       isPremium,
