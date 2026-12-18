@@ -56,6 +56,7 @@ export default {
           "Responde directamente al mensaje de solicitud con .permitir.",
           "También puedes mencionar al solicitante: .permitir @usuario.",
           "Solo se aceptan solicitudes pendientes y vigentes.",
+          "Este permiso no controla .gstatus; ese comando no está configurado como exclusivo para administradores.",
         ]),
       );
     }
