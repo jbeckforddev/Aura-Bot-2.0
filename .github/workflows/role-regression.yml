@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   role-regression:
-    runs-on: macos-latest
+    runs-on: windows-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
