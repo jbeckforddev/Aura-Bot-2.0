@@ -15,6 +15,7 @@ import type {
 import type { BadWordLevel } from "../types/media.d.ts";
 import { t } from "../src/langs/index.ts";
 import { trackCache } from "./diagnostics.ts";
+import { hasTemporaryGroupPermission } from "./temporaryGroupPermissions.ts";
 
 type ToxicMatch = { word: string; reason: string };
 
@@ -232,9 +233,12 @@ export async function handleAntilink(
   isAdmin: boolean,
   isOwner: boolean,
   isBotAdmin: boolean,
+  db: IDatabase,
 ): Promise<boolean> {
   const key = message.key;
   const groupJid = key?.remoteJid;
+  const userJid = message.key?.participant || message.participant;
+  const userLid = (message.key as any)?.participantAlt || (message as any)?.participantAlt;
   if (
     !key ||
     !groupJid?.endsWith("@g.us") ||
@@ -247,9 +251,10 @@ export async function handleAntilink(
   }
 
   if (!prohibitedLinkRegex.test(text)) return false;
-
-  const userJid = message.key?.participant || message.participant;
   if (!userJid) return false;
+  const roles = db.hasRoles(userJid, ["owner", "coowner", "mod"], userLid || undefined);
+  if (roles.owner || roles.coowner || roles.mod) return false;
+  if (hasTemporaryGroupPermission(groupJid, [userJid, userLid], "link")) return false;
 
   const actionSock = isBotAdmin ? sock : await getAdminSocket(sock, groupJid);
   if (!actionSock) return false;
@@ -500,6 +505,10 @@ export async function handleGroupStatus(
     return false;
   }
 
+  const userLid = (statusKey as any)?.participantAlt || (message.key as any)?.participantAlt;
+  const roles = db.hasRoles(userJid, ["owner", "coowner", "mod"], userLid || undefined);
+  if (roles.owner || roles.coowner || roles.mod) return false;
+  if (hasTemporaryGroupPermission(groupJid, [userJid, userLid], "status")) return false;
   if (await isGroupAdmin(sock, groupJid, userJid)) return false;
 
   const actionSock = await getAdminSocket(sock, groupJid);
