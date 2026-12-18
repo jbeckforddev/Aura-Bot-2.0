@@ -933,7 +933,7 @@ async function connectSubBot(
           : "┃ Responsable: No identificado por WhatsApp\n";
         const mentions = actor ? [...targets, actor] : targets;
         await socket.sendMessage(id, {
-          text: `╭〔 🔔 AURA REED 〕⬣\n┃ ${promoted ? "⬆️ ADMINISTRADOR PROMOVIDO" : "⬇️ ADMINISTRADOR DEGRADADO"}\n${actorLine}┃ Usuario(s): ${targets.map((jid) => "@" + jid.split("@")[0]).join(", ")}\n╰〔 SYSTEM 〕⬣`,
+          text: `╭〔 🔔 AURA REED 〕⬣\n┃ ${promoted ? "⬆️ 𝐀𝐃𝐌𝐈𝐍𝐈𝐒𝐓𝐑𝐀𝐃𝐎𝐑 𝐏𝐑𝐎𝐌𝐎𝐕𝐈𝐃𝐎" : "⬇️ 𝐀𝐃𝐌𝐈𝐍𝐈𝐒𝐓𝐑𝐀𝐃𝐎𝐑 𝐃𝐄𝐆𝐑𝐀𝐃𝐀𝐃𝐎"}\n${actorLine}┃ Usuario(s): ${targets.map((jid) => "@" + jid.split("@")[0]).join(", ")}\n╰〔 SYSTEM 〕⬣`,
           mentions: [...new Set(mentions)],
         });
       }
