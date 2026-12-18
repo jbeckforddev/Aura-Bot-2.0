@@ -19,7 +19,7 @@ function createResolver(rows) {
   const stmts = { getUser: sql.prepare("SELECT rowid AS userRowId,* FROM users WHERE jid = ?") };
   const cache = new Map();
   const normalizeJid = (value) => String(value ?? "").split("@")[0];
-  const resolve = new Function("db_instance", "normalizeJid", "stmts", "userStmtCache", `${resolverSource}\\nreturn { getUserRows, getUserRow };`)(db, normalizeJid, stmts, cache);
+  const resolve = new Function("db_instance", "normalizeJid", "stmts", "userStmtCache", resolverSource + "\nreturn { getUserRows, getUserRow };")(db, normalizeJid, stmts, cache);
   return { sql, ...resolve };
 }
 
