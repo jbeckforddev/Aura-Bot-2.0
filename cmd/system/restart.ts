@@ -10,10 +10,10 @@ export default {
   // Owners globales y Co-Owners pueden reiniciar el bot.\n  ownerOnly: false,
 
   async run(ctx: CommandContext) {
-    // Defensa local: reiniciar Aura Reed es exclusivo de Owners globales.
-    // No basta con ser moderador, Co-Owner, admin del grupo o dueño del socket.
-    if (ctx.isOwner !== true) {
-      return ctx.reply("⛔ Solo los Owners globales pueden reiniciar Aura Reed.");
+    // Defensa local: solo Owners globales y Co-Owners pueden reiniciar Aura Reed.
+    // Moderadores, VIP, admins del grupo y dueños del socket quedan excluidos.
+    if (ctx.isOwner !== true && ctx.isCoOwner !== true) {
+      return ctx.reply("⛔ Solo los Owners globales y Co-Owners pueden reiniciar Aura Reed.");
     }
 
     const { reply, react } = ctx;
