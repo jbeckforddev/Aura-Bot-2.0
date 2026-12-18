@@ -125,8 +125,7 @@ export default {
             "Usa setrole owner solo si eres el propietario del bot. La seguridad es primero.\n" +
             "Para un alto rango sin acceso a terminal (r) ni eval, usa setrole coowner.\n" +
             "Para moderación, usa setrole mod. Para usuarios VIP, usa addvip, delvip o setrole vip.\n\n" +
-            "Para confirmar dentro de 60 segundos, repite: " +
-            (ctx.usedPrefix ?? ".") + "setrole owner @" + target.split("@")[0] + " confirmar"
+            "Para confirmar dentro de 60 segundos, repite el mismo comando agregando *confirmar* al final."
           )
         );
       }
