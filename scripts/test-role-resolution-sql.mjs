@@ -45,6 +45,20 @@ test("las comprobaciones de rango usan una sola fila canónica y no agregan role
   assert.doesNotMatch(hasRoles, /getUserRows\s*\(|\.some\s*\(/);
 });
 
+test("VIP conserva premium y no satisface el permiso mod", () => {
+  const start = source.indexOf("function hasRoleLevel(");
+  const end = source.indexOf("\\n\\nconst groupColumns", start);
+  assert.ok(start >= 0 && end > start);
+  const helper = stripTypeScriptTypes(source.slice(start, end));
+  const hasRoleLevel = new Function("hierarchy", helper + "\\nreturn hasRoleLevel;")(["user", "premium", "mod", "coowner", "owner"]);
+  assert.equal(hasRoleLevel("premium", "premium"), true);
+  assert.equal(hasRoleLevel("premium", "mod"), false);
+  assert.equal(hasRoleLevel("mod", "mod"), true);
+  const handler = readFileSync(new URL("../handler.ts", import.meta.url), "utf8");
+  assert.match(handler, /const isMod = isOwner \\|\\| isCoOwner \\|\\| senderRoles\\.mod/);
+  assert.match(handler, /const isPremium = isMod \\|\\| senderRoles\\.premium/);
+});
+
 test("update y restart solo permiten Owner global y Co-Owner", () => {
   const update = readFileSync(new URL("../cmd/system/fix.ts", import.meta.url), "utf8");
   const restart = readFileSync(new URL("../cmd/system/restart.ts", import.meta.url), "utf8");
