@@ -834,6 +834,7 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
                   isAdmin,
                   isOwner,
                   isBotAdmin,
+                  db,
                 ),
               logger: sharedRuntimeLogger,
             },
