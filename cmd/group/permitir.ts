@@ -13,11 +13,11 @@ function contextInfo(ctx: CommandContext): any {
 
 function auraMessage(title: string, detail: string): string {
   return [
-    `╭〔 ${fytBold("AURA REED")} 〕⬣`,
-    `┃ ${fytBold(title)}`,
-    `┃ • ${detail}`,
-    `╰━━〔 ⚡ ${fytBold("GROUP SYSTEM")} 〕━━⬣`,
-  ].join("\\n");
+    \`╭〔 \${fytBold("AURA REED")} 〕⬣\`,
+    \`┃ \${fytBold(title)}\`,
+    \`┃ • \${detail}\`,
+    \`╰━━〔 ⚡ \${fytBold("GROUP SYSTEM")} 〕━━⬣\`,
+  ].join("\n");
 }
 
 export default {
