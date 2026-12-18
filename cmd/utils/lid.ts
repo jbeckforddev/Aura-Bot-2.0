@@ -89,7 +89,17 @@ export default {
   description: "Escanea y resuelve el JID real, LID, metadatos de red y perfil de un usuario.",
   groupOnly: false,
   async run(ctx: CommandContext) {
-    const { reply, react, db, msg, args, groupMeta, sock, from, sender } = ctx;
+    const { reply, react, db, msg, args, groupMeta, sock, from } = ctx;
+    const identityContext = ctx as CommandContext & {
+      senderLid?: string;
+      rawSenderLid?: string;
+    };
+    const senderJid = String(ctx.sender ?? "").trim();
+    const senderLid = String(
+      identityContext.senderLid ??
+      identityContext.rawSenderLid ??
+      (senderJid.endsWith("@lid") ? senderJid : "")
+    ).trim();
 
     const contextInfo = msg.message?.extendedTextMessage?.contextInfo;
     let rawInput = "";
@@ -111,6 +121,14 @@ export default {
         rawInput = `${joined}@s.whatsapp.net`;
       }
       origin = "texto manual";
+    }
+
+    if (!rawInput && senderLid) {
+      rawInput = senderLid;
+      origin = "tu cuenta";
+    } else if (!rawInput && senderJid) {
+      rawInput = senderJid;
+      origin = "tu cuenta";
     }
 
     if (!rawInput) {
@@ -318,7 +336,6 @@ export default {
       dbUserRecord?.username ||
       groupParticipantData?.name ||
       groupParticipantData?.notify ||
-      (contextInfo?.participant === rawInput ? msg.pushName : null) ||
       "No registrado";
 
     const lines: string[] = [
@@ -380,15 +397,25 @@ export default {
     }
 
     if (dbUserRecord || botRecord) {
-      const isUserOwner =
-        realNumber === "573118353868" ||
-        (resolvedJid && dbAny?.hasRole?.(resolvedJid, "owner"));
-      const isUserMod = resolvedJid && dbAny?.hasRole?.(resolvedJid, "mod");
+      const effectiveRoles = dbAny?.hasRoles?.(
+        resolvedJid || resolvedLid,
+        ["owner", "coowner", "mod", "premium"],
+        resolvedLid || undefined,
+      ) || {};
+      const globalRole = effectiveRoles.owner
+        ? "👑 Owner"
+        : effectiveRoles.coowner
+          ? "🛡️ Co-Owner"
+          : effectiveRoles.mod
+            ? "⚡ Moderador"
+            : effectiveRoles.premium
+              ? "💎 VIP"
+              : "👤 Usuario Estándar";
 
       lines.push(
         ``,
         `╭─〔 🗄️ *REGISTRO EN AURADB* 〕`,
-        `┃ 🎖️ *Rango Global:* ${isUserOwner ? "👑 Owner" : isUserMod ? "⚡ Moderador" : "👤 Usuario Estándar"}`,
+        `┃ 🎖️ *Rango Global:* ${globalRole}`,
         `┃ 🤖 *Es Instancia Bot:* ${botRecord ? `✅ Sí (${botRecord.bot_type || "Sub-Bot"} - ${botRecord.status})` : "No"}`,
         ...(dbUserRecord?.coins !== undefined ? [`┃ 🪙 *Monedas:* ${dbUserRecord.coins}`] : []),
         ...(dbUserRecord?.bank !== undefined ? [`┃ 🏦 *Banco:* ${dbUserRecord.bank}`] : []),
