@@ -14,6 +14,14 @@ function auraRoleError(message: string): string {
 ╰〔 ⚡ ${fytBold("SYSTEM")} 〕⬣`;
 }
 
+function auraRoleConfirm(message: string): string {
+  return `╭〔 🔐 ${fytBold("AURA REED")} 〕⬣
+┃ ⚠️ ${fytBold("CONFIRMACIÓN DE SEGURIDAD")}
+┃
+┃ ${message}
+╰〔 ⚡ ${fytBold("SYSTEM")} 〕⬣`;
+}
+
 
 function getTarget(ctx: CommandContext, candidateArgs: string[]): string | null {
   const message = ctx.msg?.message ?? {};
@@ -93,7 +101,7 @@ export default {
     // Asignar Owner requiere una segunda interacción explícita.
     if (role === "owner" && String(targetCandidateArgs.at(-1) ?? "").toLowerCase() !== "confirmar") {
       return ctx.reply(
-        auraRoleError(
+        auraRoleConfirm(
           "¿ESTÁS SEGURO DE DAR ACCESO COMPLETO A ESTE USUARIO?\n\n" +
           "Usa setrole owner solo si eres el propietario del bot. La seguridad es primero.\n" +
           "Para un alto rango sin acceso a terminal (r) ni eval, usa setrole coowner.\n" +
