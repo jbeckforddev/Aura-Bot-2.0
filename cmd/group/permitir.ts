@@ -27,9 +27,15 @@ export default {
   usage: ".permitir (respondiendo al mensaje) | .permitir @usuario",
   groupOnly: true,
   async run(ctx: CommandContext) {
-    if (!ctx.isAdmin) {
+    const canGrantPermission =
+      ctx.isAdmin === true ||
+      ctx.isOwner === true ||
+      ctx.isCoOwner === true ||
+      ctx.isMod === true;
+
+    if (!canGrantPermission) {
       return ctx.reply(auraMessage("SIN PERMISOS", [
-        "Solo los administradores del grupo pueden conceder permisos temporales.",
+        "Solo administradores del grupo, Owners, Co-Owners o Moderadores globales pueden conceder permisos temporales.",
       ]));
     }
 
