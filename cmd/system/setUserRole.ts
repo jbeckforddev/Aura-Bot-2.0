@@ -110,8 +110,8 @@ export default {
 
     const actor = String(ctx.sender ?? "").trim().toLowerCase();
     const actorLid = String(
-      (ctx as CommandContext & { senderLid?: string; rawSenderLid?: string }).senderLid ??
-      (ctx as CommandContext & { rawSenderLid?: string }).rawSenderLid ?? "",
+      (ctx as CommandContext & { senderLid?: string; rawSenderLid?: string }).senderLid ||
+      (ctx as CommandContext & { rawSenderLid?: string }).rawSenderLid || "",
     ).trim().toLowerCase();
     const confirmationActor = actorLid || actor;
 
