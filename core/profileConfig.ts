@@ -98,6 +98,47 @@ export async function getProfilePictureUrl(
   }
 }
 
+export function getEffectiveProfileRoles(ctx: CommandContext, target: string) {
+  const context = ctx as CommandContext & {
+    senderLid?: string;
+    rawSenderLid?: string;
+  };
+  let lid = "";
+  if (target === ctx.sender) {
+    lid = String(context.senderLid ?? context.rawSenderLid ?? "");
+  }
+
+  if (!lid && Array.isArray(ctx.groupMeta?.participants)) {
+    const targetDigits = target.split("@")[0].split(":")[0];
+    const participant = (ctx.groupMeta.participants as any[]).find((entry) => {
+      const candidates = [entry?.id, entry?.phoneNumber, entry?.phone_number, entry?.pn];
+      return candidates.some((value) =>
+        String(value ?? "").split("@")[0].split(":")[0] === targetDigits
+      );
+    });
+    lid = String(participant?.lid ?? (String(participant?.id ?? "").endsWith("@lid") ? participant.id : ""));
+  }
+
+  if (!lid) {
+    const message = ctx.msg?.message ?? {};
+    for (const value of Object.values(message)) {
+      const info = (value as { contextInfo?: { participant?: string; mentionedJid?: string[] } } | null)?.contextInfo;
+      const candidate = String(info?.participant ?? "");
+      if (candidate.endsWith("@lid")) {
+        lid = candidate;
+        break;
+      }
+      const mentionedLid = (info?.mentionedJid ?? []).find((jid) => jid.endsWith("@lid"));
+      if (mentionedLid) {
+        lid = mentionedLid;
+        break;
+      }
+    }
+  }
+
+  return ctx.db.hasRoles(target, ["owner", "coowner", "mod", "premium"], lid || undefined);
+}
+
 export async function profileTarget(ctx: CommandContext): Promise<string> {
   const message = ctx.msg?.message ?? {};
   type ContextInfo = {
@@ -267,7 +308,7 @@ async function resolvePhoneJidsToLids(
 
 export async function sendProfilePreview(ctx: CommandContext, target: string) {
   const profile = getProfile(target, ctx.db);
-  const effectiveRoles = ctx.db.hasRoles(target, ["owner", "coowner", "mod", "premium"]);
+  const effectiveRoles = getEffectiveProfileRoles(ctx, target);
   profile.role = effectiveRoles.owner
     ? "owner"
     : effectiveRoles.coowner
