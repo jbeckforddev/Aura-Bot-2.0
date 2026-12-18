@@ -723,10 +723,9 @@ function deductSingleJidAmount(
 }
 
 export default {
-  name: ["delcoins", "resetcoins", "clearcoins"],
+  name: ["delcoins"],
   category: "economy",
-  description:
-    "Resetea bolsillo y banco de todos los usuarios (.all) o de un usuario específico.",
+  description: "Retira monedas del bolsillo y banco de un usuario o, con confirmación, de todas las cuentas.",
   groupOnly: true,
   modOnly: true,
 
