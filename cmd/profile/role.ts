@@ -1,22 +1,24 @@
 import type { CommandContext } from "../../types/index.d.ts";
+import { profileTarget } from "../../core/profileConfig.ts";
 
 export default {
   name: ["role", "getrole", "myrole"],
-  description: "Muestra únicamente tu rango y permisos globales.",
+  description: "Muestra el rango efectivo de tu cuenta o de un usuario mencionado/respondido.",
   category: "profile",
   async run(ctx: CommandContext) {
-    // Resolver por permisos efectivos del handler, no por el campo role
-    // de la ficha de perfil, que puede estar desactualizado.
-    const role = ctx.isOwner === true
+    const target = await profileTarget(ctx);
+    const roles = ctx.db.hasRoles(target, ["owner", "coowner", "mod", "premium"]);
+    const role = roles.owner
       ? "Owner"
-      : ctx.isCoOwner === true
+      : roles.coowner
         ? "Co-Owner"
-        : ctx.isMod === true
+        : roles.mod
           ? "Moderador"
-          : ctx.isPremium === true
+          : roles.premium
             ? "VIP"
             : "Usuario";
-
-    return ctx.reply(`🛡️ Tu rol: *${role}*`);
+    const isSelf = target === ctx.sender;
+    const text = `🛡️ Rol de ${isSelf ? "tu cuenta" : "@" + target.split("@")[0]}: *${role}*`;
+    return ctx.reply(isSelf ? text : { text, mentions: [target] });
   },
 };
