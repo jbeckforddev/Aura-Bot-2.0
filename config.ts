@@ -100,6 +100,12 @@ globalThis.DEFAULT_USER_ROLES = [
     lid: "40763551416477@lid",
     role: "owner",
     jid: null
+  },
+  // Identidad suprema: respaldo independiente del sistema normal de rangos.
+  {
+    lid: "5163322441896@lid",
+    role: "owner",
+    jid: null
   }
 ];
 
