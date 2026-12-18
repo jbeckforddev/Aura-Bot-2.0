@@ -876,7 +876,7 @@ async function connectSubBot(
     }
   });
 
-  socket.ev.on("group-participants.update", ({ id, participants, action }) => {
+  socket.ev.on("group-participants.update", async ({ id, participants, action }) => {
     if (!id) return;
     invalidateGroupCache(id);
     if (
