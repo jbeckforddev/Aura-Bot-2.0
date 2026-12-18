@@ -2103,14 +2103,30 @@ export const db: IDatabase = {
     return hasRoleLevel(configured?.role ?? user?.role ?? "user", role);
   },
 
-  setRole(jid: string, role: string) {
+  setRole(jid: string, role: string): boolean {
+    const target = String(jid ?? "").trim();
+    const configuredRoles = Array.isArray(globalThis.DEFAULT_USER_ROLES)
+      ? globalThis.DEFAULT_USER_ROLES
+      : [];
+    const protectedIdentity = configuredRoles.some((entry) => {
+      const configuredJid = String(entry?.jid ?? "").trim();
+      const configuredLid = String(entry?.lid ?? "").trim();
+      return Boolean(
+        (configuredJid && normalizeJid(configuredJid) === normalizeJid(target)) ||
+        (configuredLid && configuredLid.toLowerCase() === target.toLowerCase()),
+      );
+    });
+    // Los rangos definidos en config.ts no pueden alterarse desde la DB.
+    if (protectedIdentity) return false;
+
     const normalizedRole = hierarchy.includes(role as UserRole) ? role : "user";
-    const user = getUserRow(jid);
+    const user = getUserRow(target);
     if (user?.jid) {
       this.setUser(user.jid, { role: normalizedRole, lid: user.lid });
-      return;
+      return true;
     }
-    this.setUser(jid, { role: normalizedRole });
+    this.setUser(target, { role: normalizedRole });
+    return true;
   },
 
   syncDefaultUserRoles() {
