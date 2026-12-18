@@ -14,7 +14,7 @@ function schedulePermissionExpiryWarning(ctx: CommandContext, target: string): v
     if (!hasTemporaryGroupPermission(ctx.from, [target], "link")) return;
     void ctx.sock.sendMessage(ctx.from, {
       text: auraMessage("PERMISO POR EXPIRAR", [
-        `A @${target.split("@")[0]} le quedan 15 segundos de permiso para compartir enlaces y estados.`,
+        `@${target.split("@")[0]}, te quedan solo 15 segundos de permiso para compartir enlaces y estados.`,
       ]),
       mentions: [target],
     }).catch((error: unknown) => {
