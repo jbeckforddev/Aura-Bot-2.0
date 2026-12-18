@@ -742,6 +742,16 @@ export default {
       identityContext.rawSenderLid ??
       (senderJid.endsWith("@lid") ? senderJid : "")
     ).trim();
+    const identityContext = ctx as CommandContext & {
+      senderLid?: string;
+      rawSenderLid?: string;
+    };
+    const senderJid = String(ctx.sender ?? "").trim();
+    const senderLid = String(
+      identityContext.senderLid ??
+      identityContext.rawSenderLid ??
+      (senderJid.endsWith("@lid") ? senderJid : "")
+    ).trim();
     const dbAny: any = db;
     const sockAny: any = sock;
     const startedAt = Date.now();
@@ -778,6 +788,14 @@ export default {
     } else if (textArgs.length) {
       rawInput = String(textArgs[0]);
       origin = "argumento";
+    }
+
+    if (!rawInput && senderLid) {
+      rawInput = senderLid;
+      origin = "tu cuenta";
+    } else if (!rawInput && senderJid) {
+      rawInput = senderJid;
+      origin = "tu cuenta";
     }
 
     if (!rawInput && senderLid) {
