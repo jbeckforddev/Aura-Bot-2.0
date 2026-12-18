@@ -754,7 +754,7 @@ async function connectPremBotNow(
       if (targets.length) {
         const promoted = action === "promote";
         await socket.sendMessage(id, {
-          text: `╭〔 🔔 AURA REED 〕⬣\\n┃ ${promoted ? "⬆️ ADMINISTRADOR PROMOVIDO" : "⬇️ ADMINISTRADOR DEGRADADO"}\\n┃ Usuario(s): ${targets.map((jid) => "@" + jid.split("@")[0]).join(", ")}\\n╰〔 SYSTEM 〕⬣`,
+          text: `╭〔 🔔 AURA REED 〕⬣\n┃ ${promoted ? "⬆️ ADMINISTRADOR PROMOVIDO" : "⬇️ ADMINISTRADOR DEGRADADO"}\n┃ Usuario(s): ${targets.map((jid) => "@" + jid.split("@")[0]).join(", ")}\n╰〔 SYSTEM 〕⬣`,
           mentions: targets,
         });
       }
