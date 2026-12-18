@@ -40,7 +40,7 @@ test("si no existe fila JID, resuelve el rol de la fila LID vinculada", (t) => {
 });
 
 test("las comprobaciones de rango usan una sola fila canónica y no agregan roles", () => {
-  const hasRoles = source.slice(source.indexOf("  hasRoles("), source.indexOf("  setRole("));
+  const hasRoles = source.slice(source.indexOf("  hasRoles("), source.indexOf("  setRole(")).replace(/\\/\/.*$/gm, "");
   assert.match(hasRoles, /const user = getUserRow\(jid, lid\)/);
   assert.doesNotMatch(hasRoles, /getUserRows\s*\(|\.some\s*\(/);
 });
