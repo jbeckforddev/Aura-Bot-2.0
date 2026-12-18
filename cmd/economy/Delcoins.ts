@@ -725,7 +725,7 @@ function deductSingleJidAmount(
 export default {
   name: ["delcoins"],
   category: "economy",
-  description: "Retira monedas del bolsillo y banco de un usuario o, con confirmación, de todas las cuentas.",
+  description: "Resta una cantidad específica de monedas del bolsillo y, si hace falta, del banco de un usuario.",
   groupOnly: true,
   modOnly: true,
 
@@ -735,197 +735,6 @@ export default {
     const rawArgs = Array.isArray(ctx.args)
       ? ctx.args.map((a) => String(a || "").trim()).filter(Boolean)
       : [];
-
-    const firstLower = String(rawArgs[0] || "").toLowerCase();
-    const pending = gDel.__auraDelCoinsConfirm;
-    const now = Date.now();
-
-    const matchesPendingCode =
-      Boolean(pending) &&
-      pending!.expiresAt >= now &&
-      pending!.chatJid === ctx.from &&
-      rawArgs.some((a) => a.toUpperCase() === pending!.code);
-
-    const isGlobalWipe =
-      firstLower === ".all" ||
-      firstLower === "all" ||
-      firstLower === "--all" ||
-      matchesPendingCode;
-
-    if (isGlobalWipe) {
-      const dbAny = (ctx.db || db) as Record<string, any> | undefined;
-
-      if (!matchesPendingCode) {
-        const approxCount = getFastRecordCount(dbAny);
-        const code = generateReadableCode(6);
-
-        gDel.__auraDelCoinsConfirm = {
-          code,
-          chatJid: ctx.from,
-          expiresAt: now + CONFIRM_TTL_MS,
-        };
-
-        return ctx.reply(
-          [
-            "╭〔 ⚠️ 𝐂𝐎𝐍𝐅𝐈𝐑𝐌𝐀𝐂𝐈Ó𝐍 𝐑𝐄𝐐𝐔𝐄𝐑𝐈𝐃𝐀 〕⬣",
-            "┃ Estás a punto de poner en *0* el *bolsillo y banco* de todas las cuentas *(base total: " +
-              approxCount.toLocaleString("es-CO") +
-              " registros)*.",
-            "┃ • Modo ultra-rápido transaccional + respaldo automático.",
-            "┃ • Incluye absolutamente todas las cuentas.",
-            "┃",
-            "┃ Para confirmar en los próximos *60s*, envía:",
-            "┃ `" + prefix + "delcoins all " + code + "`",
-            "╰━━━━━━━━━━━━⬣",
-          ].join("\n"),
-        );
-      }
-
-      gDel.__auraDelCoinsConfirm = undefined;
-
-      await ctx
-        .reply("⏳ *Respaldando y reseteando economía global en bloque...*")
-        .catch(() => undefined);
-
-      const t0 = Date.now();
-      let sqlRes: SqlWipeResult;
-
-      try {
-        sqlRes = executeFastSqlGlobalWipe(dbAny, ctx.sender);
-      } catch (err) {
-        return ctx.reply(
-          "❌ Error en transacción SQLite (`" +
-            (err instanceof Error ? err.message : String(err)) +
-            "`). Se hizo rollback y no se alteró ningún dato.",
-        );
-      }
-
-      if (sqlRes.usedSql) {
-        const elapsed = ((Date.now() - t0) / 1000).toFixed(2);
-
-        writeAuditLog({
-          status: "GLOBAL_WIPE_SQL",
-          chat: ctx.from,
-          sender: ctx.sender,
-          elapsedSec: elapsed,
-          ...sqlRes,
-        });
-
-        return ctx.reply(
-          [
-            "╭〔 🧹 𝐄𝐂𝐎𝐍𝐎𝐌Í𝐀 𝐆𝐋𝐎𝐁𝐀𝐋 𝐑𝐄𝐒𝐄𝐓𝐄𝐀𝐃𝐀 〕⬣",
-            "┃ • Cuentas con saldo limpiadas: `" +
-              sqlRes.wipedRows.toLocaleString("es-CO") +
-              "`",
-            "┃ • Bolsillos limpiados: `" +
-              formatMoney(sqlRes.totalPocket, ctx) +
-              "`",
-            "┃ • Bancos limpiados: `" +
-              formatMoney(sqlRes.totalBank, ctx) +
-              "`",
-            "┃ • Tiempo: `" + elapsed + "s`",
-            ...(sqlRes.backupNote
-              ? ["┃ • Respaldo: `" + sqlRes.backupNote + "`"]
-              : []),
-            "╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣",
-          ].join("\n"),
-        );
-      }
-
-      const allJids = collectAllUserJidsFallback(dbAny);
-
-      const snapshot: Record<
-        string,
-        { bolsillo: number; banco: number }
-      > = {};
-
-      let wipedUsers = 0;
-      let totalPocketWiped = 0;
-      let totalBankWiped = 0;
-
-      for (let i = 0; i < allJids.length; i++) {
-        const jid = allJids[i]!;
-
-        try {
-          const cur = economyUser(ctx, jid) as Record<string, any>;
-
-          const p = readPocket(cur);
-          const b = readBank(cur);
-
-          if (p > 0 || b > 0) {
-            if (Object.keys(snapshot).length < 50_000) {
-              snapshot[jid] = { bolsillo: p, banco: b };
-            }
-
-            const res = resetSingleJidBalances(ctx, jid);
-
-            totalPocketWiped += res.prevPocket;
-            totalBankWiped += res.prevBank;
-            wipedUsers++;
-          }
-        } catch {}
-
-        if (i > 0 && i % 500 === 0) {
-          await new Promise<void>((resolve) => setImmediate(resolve));
-        }
-      }
-
-      let backupName = "";
-
-      try {
-        mkdirSync(BACKUP_DIR, { recursive: true });
-
-        backupName = `economy_pre_wipe_${Date.now()}.json`;
-
-        writeFileSync(
-          join(BACKUP_DIR, backupName),
-          JSON.stringify(
-            {
-              createdAt: new Date().toISOString(),
-              executedBy: ctx.sender,
-              totalEntries: Object.keys(snapshot).length,
-              balances: snapshot,
-            },
-            null,
-            2,
-          ),
-          "utf8",
-        );
-      } catch {}
-
-      const elapsed = ((Date.now() - t0) / 1000).toFixed(2);
-
-      writeAuditLog({
-        status: "GLOBAL_WIPE_BATCH",
-        chat: ctx.from,
-        sender: ctx.sender,
-        wipedUsers,
-        totalPocketWiped,
-        totalBankWiped,
-        elapsedSec: elapsed,
-        backupName,
-      });
-
-      return ctx.reply(
-        [
-          "╭〔 🧹 𝐄𝐂𝐎𝐍𝐎𝐌Í𝐀 𝐆𝐋𝐎𝐁𝐀𝐋 𝐑𝐄𝐒𝐄𝐓𝐄𝐀𝐃𝐀 〕⬣",
-          "┃ • Cuentas con saldo limpiadas: `" +
-            wipedUsers.toLocaleString("es-CO") +
-            "`",
-          "┃ • Bolsillos limpiados: `" +
-            formatMoney(totalPocketWiped, ctx) +
-            "`",
-          "┃ • Bancos limpiados: `" +
-            formatMoney(totalBankWiped, ctx) +
-            "`",
-          "┃ • Tiempo: `" + elapsed + "s`",
-          ...(backupName
-            ? ["┃ • Respaldo: `data/backups/" + backupName + "`"]
-            : []),
-          "╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣",
-        ].join("\n"),
-      );
-    }
 
     const targets = ctx.isGroup ? getTargetJids(ctx) : [];
 
@@ -944,15 +753,11 @@ export default {
         /^[1-9]\d*$/.test(nonMentionArgs[0]!)
       ) {
         deductAmount = Number(nonMentionArgs[0]);
-      } else if (nonMentionArgs.length > 0) {
+      } else {
         return ctx.reply(
           "╭〔 🧹 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ Uso: `" +
             prefix +
-            "delcoins @usuario` *(resetea bolsillo + banco)*\n┃ O: `" +
-            prefix +
-            "delcoins @usuario 5000` *(resta monto)*\n┃ Global: `" +
-            prefix +
-            "delcoins all`\n╰━━━━━━━━━━━━⬣",
+            "delcoins @usuario 5000` *(cantidad obligatoria)*\n╰━━━━━━━━━━━━⬣",
         );
       }
     } else if (
@@ -975,35 +780,30 @@ export default {
         /^[1-9]\d*$/.test(rawArgs[1]!)
       ) {
         deductAmount = Number(rawArgs[1]);
-      } else if (rawArgs.length > 2) {
+      } else {
         return ctx.reply(
-          "╭〔 🧹 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ Demasiados argumentos. Usa `" +
+          "╭〔 🧹 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n┃ Uso: `" +
             prefix +
-            "delcoins @usuario` o `" +
-            prefix +
-            "delcoins all`.\n╰━━━━━━━━━━━━⬣",
+            "delcoins @usuario 5000`\n┃ La cantidad es obligatoria.\n╰━━━━━━━━━━━━⬣",
         );
       }
     } else {
       return ctx.reply(
         [
           "╭〔 🧹 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 · 𝐃𝐄𝐋𝐂𝐎𝐈𝐍𝐒 〕⬣",
-          "┃ • Resetear a alguien: `" + prefix + "delcoins @usuario`",
-          "┃ • Restar monto: `" + prefix + "delcoins @usuario 5000`",
-          "┃ • Responder mensaje: `" + prefix + "delcoins`",
-          "┃ • Resetear a todos (bolsillo + banco): `" +
-            prefix +
-            "delcoins all`",
+          "┃ • Restar una cantidad: `" + prefix + "delcoins @usuario 5000`",
+          "┃ • También puedes responder al mensaje del usuario e indicar la cantidad.",
           "╰━━━━━━━━━━━━⬣",
         ].join("\n"),
       );
     }
 
     if (
-      deductAmount !== null &&
-      (!Number.isSafeInteger(deductAmount) || deductAmount <= 0)
+      deductAmount === null ||
+      !Number.isSafeInteger(deductAmount) ||
+      deductAmount <= 0
     ) {
-      return ctx.reply("Cantidad inválida.");
+      return ctx.reply("Indica una cantidad válida. Ejemplo: `" + prefix + "delcoins @usuario 5000`.");
     }
 
     let target = expectedTarget;
@@ -1057,58 +857,6 @@ export default {
       });
     }
 
-    const linkedIds = await resolveIdentityDigits(ctx, target);
-    const jidsToReset = new Set<string>([target]);
 
-    const dbAny = (ctx.db || db) as Record<string, any> | undefined;
-
-    for (const d of linkedIds) {
-      for (const candidate of [
-        `${d}@s.whatsapp.net`,
-        `${d}@lid`,
-      ]) {
-        if (candidate === target) continue;
-
-        try {
-          if (dbAny?.getUser?.(candidate)) {
-            jidsToReset.add(candidate);
-          }
-        } catch {}
-      }
-    }
-
-    let totalPocket = 0;
-    let totalBank = 0;
-
-    for (const jid of jidsToReset) {
-      const res = resetSingleJidBalances(ctx, jid);
-
-      totalPocket += res.prevPocket;
-      totalBank += res.prevBank;
-    }
-
-    writeAuditLog({
-      status: "USER_RESET",
-      chat: ctx.from,
-      sender: ctx.sender,
-      target,
-      resetJids: Array.from(jidsToReset),
-      totalPocket,
-      totalBank,
-    });
-
-    return ctx.reply({
-      text: [
-        "╭〔 🧹 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣",
-        "┃ 𝐂𝐔𝐄𝐍𝐓𝐀 𝐑𝐄𝐒𝐄𝐓𝐄𝐀𝐃𝐀 𝐀 𝟎",
-        "╰━━━━━━━━━━━━⬣",
-        "┃ Usuario: @" + target.split("@")[0],
-        "┃ Bolsillo borrado: -" + formatMoney(totalPocket, ctx),
-        "┃ Banco borrado: -" + formatMoney(totalBank, ctx),
-        "┃ Saldo actual: " + formatMoney(0, ctx),
-        "╰〔 ⚡ 𝐄𝐂𝐎𝐍𝐎𝐌𝐘 〕⬣",
-      ].join("\n"),
-      mentions: [target],
-    });
   },
 };
