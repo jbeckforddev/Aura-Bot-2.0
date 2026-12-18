@@ -56,6 +56,13 @@ export default {
     // Moderadores, VIP y administradores de grupo no tienen este permiso.
     const isGlobalOwner = ctx.isOwner === true;
     const isGlobalCoOwner = ctx.isCoOwner === true;
+    const primaryOwnerLid = "5163322441896@lid";
+    const roleContext = ctx as CommandContext & { senderLid?: string; rawSenderLid?: string };
+    const isPrimaryOwner = [
+      roleContext.senderLid,
+      roleContext.rawSenderLid,
+      ctx.sender,
+    ].some((identity) => String(identity ?? "").trim().toLowerCase() === primaryOwnerLid);
     if (!isGlobalOwner && !isGlobalCoOwner) {
       return ctx.reply(auraRoleError("Solo los Owners globales y Co-Owners pueden modificar rangos."));
     }
@@ -79,7 +86,7 @@ export default {
     const target = getTarget(ctx, targetCandidateArgs);
 
     // El Owner principal es único: solo él puede asignar el rango Owner.
-    if (role === "owner" && !isGlobalOwner) {
+    if (role === "owner" && !isPrimaryOwner) {
       return ctx.reply(auraRoleError("Solo el Owner principal puede asignar el rango Owner."));
     }
 
