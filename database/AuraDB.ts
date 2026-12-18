@@ -2067,22 +2067,21 @@ export const db: IDatabase = {
   },
 
   hasRoles(jid: string, roles: string[], lid?: string) {
-    const users = getUserRows(jid, lid, true);
+    // Una identidad vinculada puede tener filas antiguas duplicadas por JID/LID.
+    // El rol de la fila canónica/prioritaria prevalece; no se mezclan rangos
+    // de cuentas distintas mediante users.some().
+    const user = getUserRow(jid, lid);
     return Object.fromEntries(
       roles.map((role) => [
         role,
-        users.length === 0
-          ? hasRoleLevel("user", role)
-          : users.some((user) => hasRoleLevel(user.role, role)),
+        hasRoleLevel(user?.role ?? "user", role),
       ]),
     ) as Record<string, boolean>;
   },
 
   hasRole(jid: string, role: string, lid?: string) {
-    const users = getUserRows(jid, lid, true);
-    return users.length === 0
-      ? hasRoleLevel("user", role)
-      : users.some((user) => hasRoleLevel(user.role, role));
+    const user = getUserRow(jid, lid);
+    return hasRoleLevel(user?.role ?? "user", role);
   },
 
   setRole(jid: string, role: string) {
