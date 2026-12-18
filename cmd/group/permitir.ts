@@ -25,7 +25,7 @@ function auraMessage(title: string, lines: string[]): string {
     `┃ ${fytBold(title)}`,
     ...lines.map((line) => `┃ • ${line}`),
     `╰━━〔 ⚡ ${fytBold("GROUP SYSTEM")} 〕━━⬣`,
-  ].join("\\n");
+  ].join("\n");
 }
 
 export default {
