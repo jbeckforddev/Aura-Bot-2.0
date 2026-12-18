@@ -1,10 +1,10 @@
 import { readdir, watch, stat } from "node:fs/promises";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { logInfo } from "./logger.ts";
 import type { CommandPlugin } from "../types/index.d.ts";
 
-const PLUGINS_DIR = path.resolve("./cmd");
+const PLUGINS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../cmd");
 const IMPORT_BATCH_SIZE = 8;
 const RELOAD_DEBOUNCE_MS = 250;
 
