@@ -878,7 +878,7 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
       if (targets.length) {
         const promoted = action === "promote";
         await extendedSock.sendMessage(id, {
-          text: `╭〔 🔔 AURA REED 〕⬣\\n┃ ${promoted ? "⬆️ ADMINISTRADOR PROMOVIDO" : "⬇️ ADMINISTRADOR DEGRADADO"}\\n┃ Usuario(s): ${targets.map((jid) => "@" + jid.split("@")[0]).join(", ")}\\n╰〔 SYSTEM 〕⬣`,
+          text: `╭〔 🔔 AURA REED 〕⬣\n┃ ${promoted ? "⬆️ ADMINISTRADOR PROMOVIDO" : "⬇️ ADMINISTRADOR DEGRADADO"}\n┃ Usuario(s): ${targets.map((jid) => "@" + jid.split("@")[0]).join(", ")}\n╰〔 SYSTEM 〕⬣`,
           mentions: targets,
         });
       }
