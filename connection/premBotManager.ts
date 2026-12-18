@@ -694,6 +694,7 @@ async function connectPremBotNow(
                 isAdmin,
                 isOwner,
                 isBotAdmin,
+                  db,
               ),
             logger: {
               message: () => {},
