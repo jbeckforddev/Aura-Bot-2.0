@@ -72,6 +72,9 @@ test("setrole exige Owner principal y confirmación para asignar Owner", () => {
   assert.match(command, /if \(!isGlobalOwner && !isGlobalCoOwner\)/);
   assert.match(command, /role === "owner" && !isPrimaryOwner/);
   assert.match(command, /¿ESTÁS SEGURO DE DAR ACCESO COMPLETO A ESTE USUARIO/);
+  assert.match(command, /function auraRoleConfirm/);
+  assert.match(command, /auraRoleConfirm\(/);
+  assert.match(command, /CONFIRMACIÓN DE SEGURIDAD/);
   assert.match(command, /toLowerCase\(\) !== "confirmar"/);
   assert.match(command, /setrole coowner/);
   assert.match(command, /setrole mod/);
