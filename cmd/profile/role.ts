@@ -1,5 +1,5 @@
 import type { CommandContext } from "../../types/index.d.ts";
-import { profileTarget } from "../../core/profileConfig.ts";
+import { profileTarget, getEffectiveProfileRoles } from "../../core/profileConfig.ts";
 
 export default {
   name: ["role"],
@@ -7,7 +7,7 @@ export default {
   category: "profile",
   async run(ctx: CommandContext) {
     const target = await profileTarget(ctx);
-    const roles = ctx.db.hasRoles(target, ["owner", "coowner", "mod", "premium"]);
+    const roles = getEffectiveProfileRoles(ctx, target);
     const role = roles.owner
       ? "OWNER"
       : roles.coowner
