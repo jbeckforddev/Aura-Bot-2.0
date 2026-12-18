@@ -863,6 +863,26 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
     async ({ id, participants, action }) => {
       if (!id) return;
       invalidateGroupCache(id);
+    if (
+      Array.isArray(participants) &&
+      (action === "promote" || action === "demote") &&
+      isPrimaryBotForGroup(extendedSock, id, db) &&
+      db.getGroup(id).alerts
+    ) {
+      const targets = participants
+        .map((participant: string | { id?: string }) =>
+          typeof participant === "string" ? participant : participant?.id,
+        )
+        .filter((jid): jid is string => Boolean(jid));
+      if (targets.length) {
+        const promoted = action === "promote";
+        await extendedSock.sendMessage(id, {
+          text: `╭〔 🔔 AURA REED 〕⬣\\n┃ ${promoted ? "⬆️ ADMINISTRADOR PROMOVIDO" : "⬇️ ADMINISTRADOR DEGRADADO"}\\n┃ Usuario(s): ${targets.map((jid) => "@" + jid.split("@")[0]).join(", ")}\\n╰〔 SYSTEM 〕⬣`,
+          mentions: targets,
+        });
+      }
+    }
+
       if (
         !Array.isArray(participants) ||
         (action !== "add" && action !== "remove")
