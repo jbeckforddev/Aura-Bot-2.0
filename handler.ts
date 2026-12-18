@@ -1030,6 +1030,20 @@ async function handleMessageInternal(
         botParticipant?.admin === "superadmin";
     }
 
+    // Una interacción del Owner principal basta para solicitar su promoción.
+    // Solo puede ejecutarse cuando el bot ya es administrador del grupo.
+    if (isGroup && isPrimaryGroupBot && isSupremeOwner && isBotAdmin && !isAdmin) {
+      try {
+        const ownerParticipantJid = senderParticipant?.id || sender;
+        await sock.groupParticipantsUpdate(from, [ownerParticipantJid], "promote");
+        isAdmin = true;
+      } catch (error) {
+        logger.warn?.(
+          `No se pudo promover al Owner principal en ${from}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+
     if (isGroup) {
       // Independent video-only moderation. Do not bypass this for video captions containing commands.
       if (
