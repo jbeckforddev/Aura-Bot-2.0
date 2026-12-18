@@ -571,6 +571,7 @@ async function connectSubBot(
         isAdmin,
         isOwner,
         isBotAdmin,
+                  db,
       ),
     logger: SHARED_RUNTIME_LOGGER,
   };
