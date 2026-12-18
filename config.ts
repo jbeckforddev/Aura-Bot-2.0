@@ -80,25 +80,25 @@ globalThis.DEFAULT_USER_ROLES = [
   },
   {
     lid: "37031996583942@lid",
-    role: "owner",
+    role: "coowner",
     jid: "50672373785@s.whatsapp.net",
   },
   //Michigely-bam
   {
     lid: "207563673047206@lid",
-    role: "owner",
+    role: "coowner",
     jid: "380970121849@s.whatsapp.net",
   },
   // Sakura Chan
   {
     lid: "276772692222150@lid",
-    role: "owner",
+    role: "coowner",
     jid: "525538176300@s.whatsapp.net"
   },
   // Lufer
   {
     lid: "40763551416477@lid",
-    role: "owner",
+    role: "coowner",
     jid: null
   },
   // Identidad suprema: respaldo independiente del sistema normal de rangos.
