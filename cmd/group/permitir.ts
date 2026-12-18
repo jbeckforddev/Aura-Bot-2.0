@@ -20,7 +20,7 @@ function schedulePermissionExpiryWarning(ctx: CommandContext, target: string): v
     }).catch((error: unknown) => {
       console.error("[permitir] No se pudo enviar el aviso de expiración:", error);
     });
-  }, 4 * 60 * 1000 + 45 * 1000);
+  }, 2 * 60 * 1000 + 45 * 1000);
 
   permissionWarningTimers.set(timerKey, timer);
   if (typeof timer.unref === "function") timer.unref();
@@ -47,7 +47,7 @@ function auraMessage(title: string, lines: string[]): string {
 export default {
   name: ["permitir"],
   category: "group",
-  description: "Concede a un usuario permiso para compartir enlaces y estados durante 5 minutos.",
+  description: "Concede a un usuario permiso para compartir enlaces y estados durante 3 minutos.",
   usage: ".permitir (respondiendo al mensaje) | .permitir @usuario",
   groupOnly: true,
   async run(ctx: CommandContext) {
@@ -71,7 +71,7 @@ export default {
       return ctx.reply(auraMessage("CÓMO USAR .PERMITIR", [
         "Para autorizar a alguien, responde a su mensaje con .permitir.",
         "También puedes escribir .permitir @usuario para autorizarlo directamente.",
-        "El permiso permite compartir enlaces y estados durante 5 minutos.",
+        "El permiso permite compartir enlaces y estados durante 3 minutos.",
       ]));
     }
 
@@ -80,14 +80,14 @@ export default {
 
     await ctx.sock.sendMessage(ctx.from, {
       text: auraMessage("PERMISO CONCEDIDO", [
-        "El usuario puede compartir enlaces y estados durante 5 minutos.",
+        `Se concedió permiso a @${target.split("@")[0]} para compartir enlaces y estados durante 3 minutos.`,
       ]),
       mentions: [target],
     });
 
     return ctx.sock.sendMessage(target, {
       text: auraMessage("PERMISO CONCEDIDO", [
-        "Puedes compartir enlaces y estados en este grupo durante 5 minutos.",
+        "Puedes compartir enlaces y estados en este grupo durante 3 minutos.",
       ]),
     });
   },
