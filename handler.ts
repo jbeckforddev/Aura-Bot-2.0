@@ -1002,6 +1002,7 @@ async function handleMessageInternal(
 
     let isAdmin = false;
     let isBotAdmin = false;
+    let senderParticipant: GroupParticipant | undefined;
 
     if (isGroup && groupMeta?.participants) {
       const botJidClean = cleanJid(botJid);
@@ -1020,7 +1021,7 @@ async function handleMessageInternal(
       const senderJidClean = cleanJid(sender);
 
       const botParticipant = findParticipant(groupMeta.participants, botJidClean, botLidClean);
-      const senderParticipant = findParticipant(groupMeta.participants, senderJidClean, senderLid);
+      senderParticipant = findParticipant(groupMeta.participants, senderJidClean, senderLid);
 
       isAdmin =
         senderParticipant?.admin === "admin" ||
