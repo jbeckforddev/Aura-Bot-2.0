@@ -1,6 +1,30 @@
 import type { CommandContext } from "../../types/index.d.ts";
-import { grantTemporaryGroupPermissionDirect } from "../../core/temporaryGroupPermissions.ts";
+import { grantTemporaryGroupPermissionDirect, hasTemporaryGroupPermission } from "../../core/temporaryGroupPermissions.ts";
 import { fytBold } from "../../core/socketText.ts";
+
+const permissionWarningTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function schedulePermissionExpiryWarning(ctx: CommandContext, target: string): void {
+  const timerKey = `${ctx.from}:${target}`;
+  const previous = permissionWarningTimers.get(timerKey);
+  if (previous) clearTimeout(previous);
+
+  const timer = setTimeout(() => {
+    permissionWarningTimers.delete(timerKey);
+    if (!hasTemporaryGroupPermission(ctx.from, [target], "link")) return;
+    void ctx.sock.sendMessage(ctx.from, {
+      text: auraMessage("PERMISO POR EXPIRAR", [
+        `A @${target.split("@")[0]} le quedan 15 segundos de permiso para compartir enlaces y estados.`,
+      ]),
+      mentions: [target],
+    }).catch((error: unknown) => {
+      console.error("[permitir] No se pudo enviar el aviso de expiración:", error);
+    });
+  }, 4 * 60 * 1000 + 45 * 1000);
+
+  permissionWarningTimers.set(timerKey, timer);
+  if (typeof timer.unref === "function") timer.unref();
+}
 
 function contextInfo(ctx: CommandContext): any {
   return (
@@ -52,6 +76,7 @@ export default {
     }
 
     grantTemporaryGroupPermissionDirect(ctx.from, target, "both");
+    schedulePermissionExpiryWarning(ctx, target);
 
     await ctx.sock.sendMessage(ctx.from, {
       text: auraMessage("PERMISO CONCEDIDO", [
