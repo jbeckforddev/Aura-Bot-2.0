@@ -862,7 +862,7 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
 
   sock.ev.on(
     "group-participants.update",
-    async ({ id, participants, action }) => {
+    async ({ id, participants, action, author }) => {
       if (!id) return;
       invalidateGroupCache(id);
 
@@ -903,20 +903,25 @@ async function connectSocket(sessionName: string): Promise<ExtendedWASocket | nu
       (action === "promote" || action === "demote") &&
       isPrimaryBotForGroup(extendedSock, id, db) &&
       db.getGroup(id).alerts
-    ) {
+      ) {
       const targets = participants
-        .map((participant: string | { id?: string }) =>
-          typeof participant === "string" ? participant : participant?.id,
-        )
-        .filter((jid): jid is string => Boolean(jid));
+      .map((participant: string | { id?: string }) =>
+      typeof participant === "string" ? participant : participant?.id,
+      )
+      .filter((jid): jid is string => Boolean(jid));
       if (targets.length) {
-        const promoted = action === "promote";
-        await extendedSock.sendMessage(id, {
-          text: `╭〔 🔔 AURA REED 〕⬣\n┃ ${promoted ? "⬆️ ADMINISTRADOR PROMOVIDO" : "⬇️ ADMINISTRADOR DEGRADADO"}\n┃ Usuario(s): ${targets.map((jid) => "@" + jid.split("@")[0]).join(", ")}\n╰〔 SYSTEM 〕⬣`,
-          mentions: targets,
-        });
+      const promoted = action === "promote";
+      const actor = typeof author === "string" && author.trim() ? author.trim() : "";
+      const actorLine = actor
+      ? `┃ Responsable: @${actor.split("@")[0]}\n`
+      : "┃ Responsable: No identificado por WhatsApp\n";
+      const mentions = actor ? [...targets, actor] : targets;
+      await extendedSock.sendMessage(id, {
+      text: `╭〔 🔔 AURA REED 〕⬣\n┃ ${promoted ? "⬆️ ADMINISTRADOR PROMOVIDO" : "⬇️ ADMINISTRADOR DEGRADADO"}\n${actorLine}┃ Usuario(s): ${targets.map((jid) => "@" + jid.split("@")[0]).join(", ")}\n╰〔 SYSTEM 〕⬣`,
+      mentions: [...new Set(mentions)],
+      });
       }
-    }
+      }
 
       if (
         !Array.isArray(participants) ||
