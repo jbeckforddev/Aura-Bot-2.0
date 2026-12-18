@@ -10,7 +10,7 @@ function contextInfo(ctx: CommandContext): any {
     (ctx.msg.message?.videoMessage as any)?.contextInfo || {};
 }
 export default {
-  name: ["permitir", "aprobarpermiso"],
+  name: ["permitir"],
   category: "group",
   description: "Aprueba una solicitud de permiso temporal para enlaces o estados.",
   groupOnly: true,
