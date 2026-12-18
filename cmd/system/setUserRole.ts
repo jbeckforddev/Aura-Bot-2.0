@@ -6,6 +6,14 @@ import { fytBold } from "../../core/socketText.ts";
 import { t } from "../../src/langs/index.ts";
 
 const validRoles = ["user", "premium", "vip", "mod", "coowner", "owner"];
+function auraRoleError(message: string): string {
+  return `╭〔 ⚠️ ${fytBold("AURA REED")} 〕⬣
+┃ ❌ ${fytBold("SIN PERMISOS")}
+┃
+┃ ${message}
+╰〔 ⚡ ${fytBold("SYSTEM")} 〕⬣`;
+}
+
 
 function getTarget(ctx: CommandContext, candidateArgs: string[]): string | null {
   const message = ctx.msg?.message ?? {};
