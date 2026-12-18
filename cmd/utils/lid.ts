@@ -1290,6 +1290,57 @@ export default {
 
     const country = pn ? detectCountry(pn) : null;
     const formattedPhone = pn && country ? formatInternationalPhone(pn, country.info?.code) : "";
+
+    // Recuperar únicamente datos que coincidan con el PN/LID resuelto.
+    let targetDbUser: any = null;
+    try {
+      const candidate =
+        (pn ? dbAny?.getUser?.(pnJid(pn)) : null) ||
+        (lid ? dbAny?.getUser?.(lidJid(lid)) : null);
+      if (candidate && typeof candidate === "object") {
+        const recordPn = digits(candidate.phone_number || candidate.phoneNumber || candidate.jid);
+        const recordLid = digits(candidate.lid || candidate.lidJid);
+        const matchesPn = Boolean(pn && recordPn === pn);
+        const matchesLid = Boolean(lid && recordLid === lid);
+        if (matchesPn || matchesLid) targetDbUser = candidate;
+      }
+    } catch {}
+
+    let targetParticipant: any = null;
+    const participantSources: any[] = [
+      groupMeta,
+      ...(GROUP_METADATA_CACHE?.values?.() ?? []),
+    ];
+    for (const metadata of participantSources) {
+      const participants = Array.isArray(metadata?.participants) ? metadata.participants : [];
+      const found = participants.find((participant: any) => {
+        const participantLid = digits(participant?.lid || (String(participant?.id || "").endsWith("@lid") ? participant.id : ""));
+        const participantPn = digits(participant?.phoneNumber || participant?.phone_number || participant?.pn || (String(participant?.id || "").endsWith("@s.whatsapp.net") ? participant.id : ""));
+        return Boolean((lid && participantLid === lid) || (pn && participantPn === pn));
+      });
+      if (found) {
+        targetParticipant = found;
+        break;
+      }
+    }
+
+    const targetName = String(
+      targetDbUser?.pushName ||
+      targetDbUser?.username ||
+      targetParticipant?.name ||
+      targetParticipant?.notify ||
+      "No registrado"
+    );
+    let targetRole = "Usuario";
+    try {
+      const roles = dbAny?.hasRoles?.(
+        pn ? pnJid(pn) : lid ? lidJid(lid) : "",
+        ["owner", "coowner", "mod", "premium"],
+        lid ? lidJid(lid) : undefined,
+      ) || {};
+      targetRole = roles.owner ? "Owner" : roles.coowner ? "Co-Owner" : roles.mod ? "Moderador" : roles.premium ? "VIP" : "Usuario";
+    } catch {}
+
     const okCount = rows.filter((r) => r.status === "ok").length;
     const missCount = rows.filter((r) => r.status === "miss").length;
     const errCount = rows.filter((r) => r.status === "err").length;
@@ -1341,6 +1392,16 @@ export default {
         `╰─────────────────────`,
       );
     }
+
+    lines.push(
+      ``,
+      `╭─〔 👤 *PERFIL DEL OBJETIVO* 〕`,
+      `┃ 🪪 Nombre: ${targetName}`,
+      `┃ 🎖️ Rango global: ${targetRole}`,
+      ...(targetParticipant ? [`┃ 👥 Rol en el grupo: ${targetParticipant.admin === "superadmin" ? "Creador" : targetParticipant.admin === "admin" ? "Administrador" : "Miembro"}`] : []),
+      ...(targetDbUser?.level !== undefined ? [`┃ 📈 Nivel: ${targetDbUser.level}`] : []),
+      `╰─────────────────────`,
+    );
 
     lines.push(
       ``,
