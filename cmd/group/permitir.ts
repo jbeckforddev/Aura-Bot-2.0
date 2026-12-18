@@ -1,8 +1,5 @@
 import type { CommandContext } from "../../types/index.d.ts";
-import {
-  findGroupPermissionRequest,
-  grantTemporaryGroupPermission,
-} from "../../core/temporaryGroupPermissions.ts";
+import { grantTemporaryGroupPermissionDirect } from "../../core/temporaryGroupPermissions.ts";
 import { fytBold } from "../../core/socketText.ts";
 
 function contextInfo(ctx: CommandContext): any {
@@ -14,89 +11,43 @@ function contextInfo(ctx: CommandContext): any {
   );
 }
 
-function permissionLabel(kind: "link" | "status" | "both"): string {
-  if (kind === "both") return "enlaces y estados";
-  return kind === "link" ? "enlaces" : "estados";
-}
-
-function auraMessage(title: string, lines: string[]): string {
+function auraMessage(title: string, detail: string): string {
   return [
     `╭〔 ${fytBold("AURA REED")} 〕⬣`,
     `┃ ${fytBold(title)}`,
-    ...lines.map((line) => `┃ • ${line}`),
+    `┃ • ${detail}`,
     `╰━━〔 ⚡ ${fytBold("GROUP SYSTEM")} 〕━━⬣`,
-  ].join("\n");
+  ].join("\\n");
 }
 
 export default {
   name: ["permitir"],
   category: "group",
-  description:
-    "Aprueba solicitudes .permiso y autoriza temporalmente enlaces o estados durante 5 minutos.",
-  usage: ".permitir (respondiendo a la solicitud) | .permitir @usuario",
+  description: "Permite a un usuario compartir enlaces y estados durante 5 minutos.",
+  usage: ".permitir (respondiendo al mensaje del usuario) | .permitir @usuario",
   groupOnly: true,
   async run(ctx: CommandContext) {
     if (!ctx.isAdmin) {
-      return ctx.reply(
-        auraMessage("SIN PERMISOS", [
-          "Solo un administrador del grupo puede aprobar solicitudes.",
-        ]),
-      );
+      return ctx.reply(auraMessage("SIN PERMISOS", "Solo los administradores del grupo pueden conceder este permiso."));
     }
 
     const info = contextInfo(ctx);
-    const mentioned = Array.isArray(info.mentionedJid)
-      ? info.mentionedJid
-      : [];
+    const mentioned = Array.isArray(info.mentionedJid) ? info.mentionedJid : [];
     const target = mentioned[0] || info.participant;
 
     if (!target || target === ctx.from) {
-      return ctx.reply(
-        auraMessage("CÓMO USAR .PERMITIR", [
-          "Responde directamente al mensaje de solicitud con .permitir.",
-          "También puedes mencionar al solicitante: .permitir @usuario.",
-          "Solo se aceptan solicitudes pendientes y vigentes.",
-          "Este permiso no controla .gstatus; ese comando no está configurado como exclusivo para administradores.",
-        ]),
-      );
+      return ctx.reply(auraMessage("CÓMO USAR", "Responde al mensaje del usuario que pide permiso o menciona su cuenta."));
     }
 
-    const request = findGroupPermissionRequest(ctx.from, target);
-    if (!request) {
-      return ctx.reply(
-        auraMessage("SOLICITUD NO DISPONIBLE", [
-          "No existe una solicitud pendiente vigente para ese usuario.",
-          "Pídele que envíe otra vez .permiso enlace, .permiso estado o .permiso ambos.",
-        ]),
-      );
-    }
+    grantTemporaryGroupPermissionDirect(ctx.from, target, "both");
 
-    if (!grantTemporaryGroupPermission(ctx.from, target)) {
-      return ctx.reply(
-        auraMessage("SOLICITUD EXPIRADA", [
-          "El permiso no se aplicó porque la solicitud venció.",
-          "El usuario debe enviar una nueva solicitud con .permiso.",
-        ]),
-      );
-    }
-
-    const scope = permissionLabel(request.kind);
     await ctx.sock.sendMessage(ctx.from, {
-      text: auraMessage("PERMISO TEMPORAL APROBADO", [
-        `Usuario: @${target.split("@")[0]}`,
-        `Autorización: ${scope}`,
-        "Duración: 5 minutos.",
-        "Alcance: este grupo; no concede rangos ni permisos de administrador.",
-      ]),
+      text: auraMessage("PERMISO CONCEDIDO", "Puede compartir enlaces y estados durante 5 minutos."),
       mentions: [target],
     });
 
     return ctx.sock.sendMessage(target, {
-      text: auraMessage("TU SOLICITUD FUE APROBADA", [
-        `Ya puedes compartir ${scope} en el grupo.`,
-        "Duración: 5 minutos desde la aprobación.",
-        "La autorización no te convierte en administrador ni habilita otros comandos.",
-      ]),
+      text: auraMessage("PERMISO CONCEDIDO", "Puedes compartir enlaces y estados en el grupo durante 5 minutos."),
     });
   },
 };
