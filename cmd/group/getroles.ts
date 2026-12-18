@@ -1,13 +1,12 @@
 import type { CommandContext } from "../../types/index.d.ts";
 
-type RoleKey = "owner" | "coowner" | "mod" | "premium" | "user";
+type RoleKey = "owner" | "coowner" | "mod" | "premium";
 
 const ROLE_LABELS: Record<RoleKey, string> = {
   owner: "OWNER",
   coowner: "CO-OWNER",
   mod: "MODERADORES",
   premium: "VIP",
-  user: "USUARIOS",
 };
 
 export default {
@@ -33,14 +32,13 @@ export default {
       coowner: [],
       mod: [],
       premium: [],
-      user: [],
     };
     const mentions: string[] = [];
 
     for (const participant of participants) {
       const jid = String(participant.id);
-      const roles = ctx.db.hasRoles(jid, ["owner", "coowner", "mod", "premium"]);
-      const key: RoleKey = roles.owner
+      const roles = ctx.db.hasRoles(jid, ["owner", "coowner", "mod", "premium"], String(participant.lid ?? (jid.endsWith("@lid") ? jid : "")) || undefined);
+      const key: RoleKey | null = roles.owner
         ? "owner"
         : roles.coowner
           ? "coowner"
@@ -48,7 +46,8 @@ export default {
             ? "mod"
             : roles.premium
               ? "premium"
-              : "user";
+              : null;
+      if (!key) continue;
       grouped[key].push("┃ • @" + jid.split("@")[0]);
       mentions.push(jid);
     }
