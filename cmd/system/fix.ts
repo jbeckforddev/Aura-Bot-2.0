@@ -223,7 +223,14 @@ export default {
 
   async run(ctx: CommandContext) {
     if (ctx.isOwner !== true && ctx.isCoOwner !== true) {
-      return ctx.reply("⛔ Solo los Owners globales y Co-Owners pueden actualizar Aura Reed.");
+      return ctx.reply(
+        "╭〔 ⚠️ 𝐀𝐔𝐑𝐀 𝐑𝐄𝐄𝐃 〕⬣\n" +
+        "┃ ❌ 𝐀𝐂𝐂𝐄𝐒𝐎 𝐃𝐄𝐍𝐄𝐆𝐀𝐃𝐎\n" +
+        "╰━━━━━━━━━━━━⬣\n\n" +
+        "┃ > Solo los Owners globales y Co-Owners\n" +
+        "┃ > pueden ejecutar el comando .update.\n\n" +
+        "╰〔 ⚡ 𝐒𝐘𝐒𝐓𝐄𝐌 〕⬣",
+      );
     }
 
     const { sock, from, msg, args = [], react } = ctx;
