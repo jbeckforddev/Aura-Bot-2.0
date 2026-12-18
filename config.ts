@@ -75,7 +75,7 @@ globalThis.DEFAULT_USER_ROLES = [
   // BrayanRK
   {
     lid: "249907738841305@lid",
-    role: "owner",
+    role: "coowner",
     jid: "573132801341@s.whatsapp.net",
   },
   {
