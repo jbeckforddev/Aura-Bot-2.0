@@ -219,9 +219,13 @@ export default {
   name: ["update", "actualizar", "fix"],
   category: "system",
   description: t("cmd_actualiza_el_bot_desde_los_cam_b2f56e1b"),
-  modOnly: true,
+  modOnly: false,
 
   async run(ctx: CommandContext) {
+    if (ctx.isOwner !== true && ctx.isCoOwner !== true) {
+      return ctx.reply("⛔ Solo los Owners globales y Co-Owners pueden actualizar Aura Reed.");
+    }
+
     const { sock, from, msg, args = [], react } = ctx;
     const startTs = performance.now();
     const forceReset = args.some((a) => /^(?:-f|--force|force|hard)$/i.test(String(a)));
