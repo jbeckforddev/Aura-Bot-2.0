@@ -22,7 +22,11 @@ export default {
   ownerOnly: true,
   hideCmd: true,
 
-  async run({ args, usedPrefix, reply, react }: CommandContext) {
+  async run(ctx: CommandContext) {
+    if (ctx.isOwner !== true && ctx.isCoOwner !== true) {
+      return ctx.reply("⛔ Solo los Owners globales y Co-Owners pueden usar .r.");
+    }
+    const { args, usedPrefix, reply, react } = ctx;
     const command = args.join(" ").trim();
     if (!command) {
       return reply({
