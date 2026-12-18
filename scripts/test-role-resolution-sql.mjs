@@ -64,6 +64,7 @@ test("update y restart solo permiten Owner global y Co-Owner", () => {
   const restart = readFileSync(new URL("../cmd/system/restart.ts", import.meta.url), "utf8");
   for (const command of [update, restart]) assert.match(command, /ctx\.isOwner !== true && ctx\.isCoOwner !== true/);
   assert.match(update, /modOnly:\s*false/);
+  assert.match(restart, /ownerOnly:\s*false/);
 });
 
 test("setrole sigue reservado a Owner global", () => {
