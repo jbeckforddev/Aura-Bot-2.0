@@ -197,6 +197,16 @@ export default {
       return ctx.reply(text);
     };
     if(!ctx.isGroup)return respond(frame("𝐓𝐑𝐀𝐁𝐀𝐉𝐀𝐃𝐎𝐑𝐄𝐒",["Disponible en grupos."]));
+    if(["on","off","status"].includes(action)){
+      const group=ctx.db.getGroup(ctx.from);
+      const disabled=Number((group.data as Record<string,unknown>|undefined)?.workerDisabled??0)===1;
+      if(action==="status")return respond(frame("𝐖𝐎𝐑𝐊𝐄𝐑 · 𝐆𝐑𝐔𝐏𝐎",[disabled?"Estado: DESACTIVADO en este grupo.":"Estado: ACTIVADO en este grupo.","Los datos y saldos personales se conservan."]));
+      if(!ctx.isAdmin&&!ctx.isMod&&!ctx.isOwner)return respond(frame("𝐏𝐄𝐑𝐌𝐈𝐒𝐎 𝐃𝐄𝐍𝐄𝐆𝐀𝐃𝐎",["Solo administradores pueden cambiar Worker en este grupo."]));
+      ctx.db.setGroup(ctx.from,{workerDisabled:action==="off"?1:0});
+      return respond(frame("𝐖𝐎𝐑𝐊𝐄𝐑 · 𝐆𝐑𝐔𝐏𝐎",[action==="off"?"Worker desactivado en este grupo. No se enviarán avisos, personajes ni recompensas automáticas.":"Worker activado en este grupo. La actividad automática vuelve a estar permitida.","Los datos, saldos, niveles, materiales, personajes y pases se conservan."]));
+    }
+    const groupDisabled=Number(((ctx.db.getGroup(ctx.from).data as Record<string,unknown>|undefined)?.workerDisabled)??0)===1;
+    if(groupDisabled)return respond(frame("𝐖𝐎𝐑𝐊𝐄𝐑 𝐃𝐄𝐒𝐀𝐂𝐓𝐈𝐕𝐀𝐃𝐎",["Worker está desactivado en este grupo.","Un administrador puede reactivarlo con "+prefix+"worker on."]));
     if(action==="avisos"){
       if(argCount!==2||!["on","off"].includes(kind))return respond(frame("𝐀𝐕𝐈𝐒𝐎𝐒",["Uso: "+prefix+"worker avisos on/off"]));
       try{
@@ -215,7 +225,8 @@ export default {
         "Automático: "+prefix+"d all · Minero; "+prefix+"balance · Minero",
         prefix+"profile / "+prefix+"lvl · Hacker; "+prefix+"harem · Recolector",
         prefix+"rw · Pases Gacha cuando el sorteo gratuito está en espera",
-        "*"+prefix+"worker avisos on/off* · Notificaciones",
+        "*"+prefix+"worker on/off/status* · Activar o desactivar Worker en este grupo",
+        "*"+prefix+"worker avisos on/off* · Preferencia personal de avisos",
         "Jackpot: 0.5% por ciclo · x3–x5 de recompensa.",
         "",
         "Tipos: minero, hacker, recolector, explorador.",
