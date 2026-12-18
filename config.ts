@@ -101,6 +101,12 @@ globalThis.DEFAULT_USER_ROLES = [
     role: "coowner",
     jid: null
   },
+  // Segundo número de Sakura Chan (Co-Owner), identificado por .lid.
+  {
+    lid: "186608359854264@lid",
+    role: "coowner",
+    jid: "5215643778440@s.whatsapp.net",
+  },
   // Identidad suprema: respaldo independiente del sistema normal de rangos.
   {
     lid: "5163322441896@lid",
