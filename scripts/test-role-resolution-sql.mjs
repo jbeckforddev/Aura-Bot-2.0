@@ -67,8 +67,26 @@ test("update y restart solo permiten Owner global y Co-Owner", () => {
   assert.match(restart, /ownerOnly:\s*false/);
 });
 
-test("setrole sigue reservado a Owner global", () => {
+test("setrole exige Owner principal y confirmación para asignar Owner", () => {
   const command = readFileSync(new URL("../cmd/system/setUserRole.ts", import.meta.url), "utf8");
-  assert.match(command, /if \(ctx\.isOwner !== true\)/);
-  assert.match(command, /Solo los Owners globales pueden modificar rangos/);
+  assert.match(command, /if \(!isGlobalOwner && !isGlobalCoOwner\)/);
+  assert.match(command, /role === "owner" && !isPrimaryOwner/);
+  assert.match(command, /¿ESTÁS SEGURO DE DAR ACCESO COMPLETO A ESTE USUARIO/);
+  assert.match(command, /toLowerCase\(\) !== "confirmar"/);
+  assert.match(command, /setrole coowner/);
+  assert.match(command, /setrole mod/);
+  assert.match(command, /addvip/);
+  assert.match(command, /No puedes modificar tu propio rango/);
+});
+
+test("el Owner principal recupera admin con una interacción y ante una degradación manual", () => {
+  const handler = readFileSync(new URL("../handler.ts", import.meta.url), "utf8");
+  assert.match(handler, /isSupremeOwner && isBotAdmin && !isAdmin/);
+  assert.match(handler, /groupParticipantsUpdate\(from, \[ownerParticipantJid\], "promote"\)/);
+  for (const file of ["MainBotManager.ts", "subbotManager.ts", "premBotManager.ts"]) {
+    const manager = readFileSync(new URL("../connection/" + file, import.meta.url), "utf8");
+    assert.match(manager, /action === "demote"/);
+    assert.match(manager, /isSupremeOwnerIdentity/);
+    assert.match(manager, /groupParticipantsUpdate\(id, \[participantId\], "promote"\)/);
+  }
 });
