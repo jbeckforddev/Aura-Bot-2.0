@@ -5,7 +5,7 @@ const grants = new Map<string, Entry>();
 const requests = new Map<string, { kind: PermissionKind; expiresAt: number }>();
 
 function clean(value: unknown): string {
-  return String(value || "").trim().replace(/:\d+(?=@)/, "").toLowerCase();
+  return String(value || "").trim().replace(/:\\d+(?=@)/, "").toLowerCase();
 }
 function key(group: string, user: string): string {
   return `${clean(group)}:${clean(user)}`;
@@ -30,10 +30,17 @@ export function grantTemporaryGroupPermission(group: string, user: string, kind?
   requests.delete(id);
   return true;
 }
+export function grantTemporaryGroupPermissionDirect(
+  group: string,
+  user: string,
+  kind: PermissionKind = "both",
+): void {
+  grants.set(key(group, user), { kind, expiresAt: Date.now() + TTL_MS });
+  requests.delete(key(group, user));
+}
 export function hasTemporaryGroupPermission(group: string, identities: unknown[], kind: "link" | "status"): boolean {
-  for ( const identity of identities ) {
-    const id = key(group, String(identity || ""));
-    const entry = alive(grants, id);
+  for (const identity of identities) {
+    const entry = alive(grants, key(group, String(identity || "")));
     if (entry && (entry.kind === "both" || entry.kind === kind)) return true;
   }
   return false;
