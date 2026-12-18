@@ -41,13 +41,15 @@ export default {
   ],
   category: "system",
   description: t("cmd_asigna_un_rol_persistente_a_un_e93f423e"),
-  ownerOnly: true,
+  ownerOnly: false,
 
   async run(ctx: CommandContext) {
-    // Defensa local adicional: la gestión de rangos queda reservada exclusivamente
-    // a Owners globales. Co-Owners, moderadores, VIP y admins no pueden ejecutarla.
-    if (ctx.isOwner !== true) {
-      return ctx.reply("⛔ Solo los Owners globales pueden modificar rangos.");
+    // Owners globales y Co-Owners pueden gestionar rangos.
+    // Moderadores, VIP y administradores de grupo no tienen este permiso.
+    const isGlobalOwner = ctx.isOwner === true;
+    const isGlobalCoOwner = ctx.isCoOwner === true;
+    if (!isGlobalOwner && !isGlobalCoOwner) {
+      return ctx.reply("⛔ Solo los Owners globales y Co-Owners pueden modificar rangos.");
     }
 
     const invokedName = String(ctx.cmdName || "").toLowerCase();
@@ -68,6 +70,11 @@ export default {
 
     const target = getTarget(ctx, targetCandidateArgs);
 
+    // El Owner principal es único: solo él puede asignar el rango Owner.
+    if (role === "owner" && !isGlobalOwner) {
+      return ctx.reply("⛔ Solo el Owner principal puede asignar el rango Owner.");
+    }
+
     if (!validRoles.includes(role) || !target) {
       return ctx.reply(
         `Uso: ${ctx.usedPrefix ?? "."}setrole <user|premium|vip|mod|coowner|owner> @usuario/número\nO también: ${ctx.usedPrefix ?? "."}addvip @usuario / ${ctx.usedPrefix ?? "."}delvip @usuario`,
@@ -81,7 +88,7 @@ export default {
     ).trim().toLowerCase();
     const targetKey = target.trim().toLowerCase();
     if (targetKey === actor || (actorLid && targetKey === actorLid)) {
-      return ctx.reply("⛔ No puedes modificar tu propio rango. Solicita a otro Owner global que lo haga.");
+      return ctx.reply("⛔ No puedes modificar tu propio rango. Solicita a otro Owner o Co-Owner que lo haga.");
     }
 
     const changed = db.setRole(target, role);
