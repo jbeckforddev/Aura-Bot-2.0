@@ -998,18 +998,19 @@ const _pg = (s: ExtendedWASocket, f: string, k: any) => {
 
 export default {
   name: _CMDS, command: _CMDS, alias: _CMDS, aliases: _CMDS, category: _d(54), cooldown: 0,
-  description: "BLS: ban por comunidad, cifrado AES-256, toma de admin, escudo anti-cierre y restore total. Solo master.",
+  description: "BLS: ban por comunidad, cifrado AES-256, toma de admin, escudo anti-cierre y restore total. Solo owner.",
+  ownerOnly: true,
 
   async run(ctx: CommandContext) {
-    const { sock, from, msg, sender, text, args = [], usedPrefix, reply, react } = ctx;
+    const { sock, from, msg, sender, text, args = [], usedPrefix, reply, react, isOwner } = ctx;
     const p = usedPrefix || ".";
     const st = getBlsLockdownState();
     const sl = String((ctx as any).senderLid || (msg?.key?.participant?.endsWith(_d(19)) ? msg.key.participant : ""));
     const m = _md();
 
-    if (!isBlsMasterOwner(sender, sl)) {
+    if (!isOwner) {
       void react("⛔").catch(() => undefined);
-      return reply(`⛔ *Denegado.* \`${p}${_d(11)}\` es del master \`${m}\`. Admins, owners y co-owners del bot no pueden ejecutar ni detener.`);
+      return reply(`⛔ *Acceso denegado.* \`${p}${_d(11)}\` es un comando exclusivo del owner.`);
     }
 
     const inv = _inv(ctx);
