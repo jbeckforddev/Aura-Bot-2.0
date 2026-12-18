@@ -7,7 +7,8 @@ export default {
   name: ["restart", "reiniciar"],
   category: "system",
   description: t("cmd_reinicia_el_bot_de_forma_segur_8b8cdd80"),
-  // Owners globales y Co-Owners pueden reiniciar el bot.\n  ownerOnly: false,
+  // Owners globales y Co-Owners pueden reiniciar el bot.
+  ownerOnly: false,
 
   async run(ctx: CommandContext) {
     // Defensa local: solo Owners globales y Co-Owners pueden reiniciar Aura Reed.
