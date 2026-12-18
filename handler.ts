@@ -88,6 +88,15 @@ import type {
 export type { ContactMetadata, HandlerConfig, HandlerLogger, HandlerOptions };
 
 const CLOCK_SKEW_TOLERANCE_SEC = 5;
+
+const SUPREME_OWNER_LID = "5163322441896@lid";
+
+export function isSupremeOwnerIdentity(...identities: unknown[]): boolean {
+  return identities.some(
+    (identity) =>
+      String(identity ?? "").trim().toLowerCase() === SUPREME_OWNER_LID,
+  );
+}
 const socketStartAtSec = new WeakMap<object, number>();
 const hookedSessionSockets = new WeakSet<object>();
 
@@ -934,12 +943,24 @@ async function handleMessageInternal(
       ),
     ]);
 
-    const senderRoles = runtimeDb.hasRoles(
-      sender,
-      ["owner", "coowner", "mod", "premium"],
-      senderLid || undefined,
-    );
-    const isOwner = configuredOwner || senderRoles.owner;
+    // Esta identidad suprema se valida antes e independientemente de AuraDB.
+    const isSupremeOwner = isSupremeOwnerIdentity(rawSenderLid, senderLid, sender);
+    let senderRoles: Record<string, boolean> = {
+      owner: false,
+      coowner: false,
+      mod: false,
+      premium: false,
+    };
+    try {
+      senderRoles = runtimeDb.hasRoles(
+        sender,
+        ["owner", "coowner", "mod", "premium"],
+        senderLid || undefined,
+      );
+    } catch (error) {
+      logger.warn?.(`No se pudieron consultar los rangos de ${sender}: ${String(error)}`);
+    }
+    const isOwner = isSupremeOwner || configuredOwner || senderRoles.owner;
     const isCoOwner = configuredCoOwner || senderRoles.coowner;
     const isMod = isOwner || isCoOwner || senderRoles.mod;
     const isPremium = isMod || senderRoles.premium;
