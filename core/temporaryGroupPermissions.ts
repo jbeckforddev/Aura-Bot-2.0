@@ -5,7 +5,7 @@ const grants = new Map<string, Entry>();
 const requests = new Map<string, { kind: PermissionKind; expiresAt: number }>();
 
 function clean(value: unknown): string {
-  return String(value || "").trim().replace(/:\\d+(?=@)/, "").toLowerCase();
+  return String(value || "").trim().replace(/:\d+(?=@)/, "").toLowerCase();
 }
 function key(group: string, user: string): string {
   return `${clean(group)}:${clean(user)}`;
