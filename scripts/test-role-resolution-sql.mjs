@@ -41,19 +41,19 @@ test("si no existe fila JID, resuelve el rol de la fila LID vinculada", (t) => {
 
 test("las comprobaciones de rango usan una sola fila canónica y no agregan roles", () => {
   const hasRoles = source.slice(source.indexOf("  hasRoles("), source.indexOf("  setRole("));
-  assert.match(hasRoles, /const user = getUserRow\\(jid, lid\\)/);
-  assert.doesNotMatch(hasRoles, /getUserRows\\s*\\(|\\.some\\s*\\(/);
+  assert.match(hasRoles, /const user = getUserRow\(jid, lid\)/);
+  assert.doesNotMatch(hasRoles, /getUserRows\s*\(|\.some\s*\(/);
 });
 
 test("update y restart solo permiten Owner global y Co-Owner", () => {
   const update = readFileSync(new URL("../cmd/system/fix.ts", import.meta.url), "utf8");
   const restart = readFileSync(new URL("../cmd/system/restart.ts", import.meta.url), "utf8");
-  for (const command of [update, restart]) assert.match(command, /ctx\\.isOwner !== true && ctx\\.isCoOwner !== true/);
-  assert.match(update, /modOnly:\\s*false/);
+  for (const command of [update, restart]) assert.match(command, /ctx\.isOwner !== true && ctx\.isCoOwner !== true/);
+  assert.match(update, /modOnly:\s*false/);
 });
 
 test("setrole sigue reservado a Owner global", () => {
   const command = readFileSync(new URL("../cmd/system/setUserRole.ts", import.meta.url), "utf8");
-  assert.match(command, /if \\(ctx\\.isOwner !== true\\)/);
+  assert.match(command, /if \(ctx\.isOwner !== true\)/);
   assert.match(command, /Solo los Owners globales pueden modificar rangos/);
 });
