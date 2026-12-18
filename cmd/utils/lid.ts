@@ -3,7 +3,6 @@ import { dirname, join } from "node:path";
 import type { CommandContext } from "../../types/index.d.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { t } from "../../src/langs/index.ts";
-import { GROUP_METADATA_CACHE } from "../../handler.ts";
 import { getActiveSubBots } from "../../connection/subbotManager.ts";
 import { getActivePremBots } from "../../connection/premBotManager.ts";
 
@@ -1309,7 +1308,6 @@ export default {
     let targetParticipant: any = null;
     const participantSources: any[] = [
       groupMeta,
-      ...(GROUP_METADATA_CACHE?.values?.() ?? []),
     ];
     for (const metadata of participantSources) {
       const participants = Array.isArray(metadata?.participants) ? metadata.participants : [];
