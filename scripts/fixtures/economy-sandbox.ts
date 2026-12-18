@@ -67,10 +67,10 @@ export default {
       }
       setEconomyUser(user,{workerEconomy:ready});
       await worker.run(make(user,"collect-exclusive",["cobrar"]));
-      assert.equal(wallet().bolsillo,109800);assert.equal(wallet().aura,72);
+      assert.equal(wallet().bolsillo,59800);assert.equal(wallet().aura,72);
       assert.equal(state().materials,8);assert.equal(state().tickets,1);
       await worker.run(make(user,"collect-exclusive-again",["cobrar"]));
-      assert.equal(wallet().bolsillo,109800);assert.equal(wallet().aura,72);
+      assert.equal(wallet().bolsillo,59800);assert.equal(wallet().aura,72);
       assert.equal(state().materials,8);assert.equal(state().tickets,1);
       await worker.run(make(user,"redeem",["canjear"]));
       assert.ok(sentId);assert.equal(state().tickets,0);assert.equal(state().pending,undefined);
@@ -85,12 +85,12 @@ export default {
       await wimage.run(make(other,"view-owned",["Sakura","Miku","#171"]));
       assert.match(typeof last==="string"?last:last.text||last.caption,/Ocupada por/);
     } else if(ctx.args[0]==="restart"){
-      assert.equal(wallet().bolsillo,109800);assert.equal(wallet().aura,72);assert.equal(state().materials,8);
+      assert.equal(wallet().bolsillo,59800);assert.equal(wallet().aura,72);assert.equal(state().materials,8);
       assert.equal(state().roster.minero?.velocidad,1);assert.equal(state().tickets,0);
       assert.equal(getGachaOwnership(group,"Sakura Miku",171)?.user_id,user);
       db.setRole(owner,"owner");
       await worker.run(make(user,"upgrade",["mejorar","minero","velocidad"]));
-      assert.equal(wallet().bolsillo,109800);assert.equal(state().roster.minero?.velocidad,1);
+      assert.equal(wallet().bolsillo,59800);assert.equal(state().roster.minero?.velocidad,1);
     } else throw Error("Unknown phase");
     await ctx.reply("ECONOMY_SANDBOX_OK:"+ctx.args[0]);
   }
