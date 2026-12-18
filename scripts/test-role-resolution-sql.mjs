@@ -80,6 +80,8 @@ test("setrole exige Owner principal y confirmación para asignar Owner", () => {
   assert.match(command, /auraRoleConfirm\(/);
   assert.match(command, /CONFIRMACIÓN DE SEGURIDAD/);
   assert.match(command, /toLowerCase\(\) !== "confirmar"/);
+  assert.match(command, /requestOwnerRoleConfirmation\(confirmationActor, target\)/);
+  assert.match(command, /consumeOwnerRoleConfirmation\(confirmationActor, target\)/);
   assert.match(command, /setrole coowner/);
   assert.match(command, /setrole mod/);
   assert.match(command, /addvip/);
