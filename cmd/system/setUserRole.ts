@@ -44,6 +44,12 @@ export default {
   ownerOnly: true,
 
   async run(ctx: CommandContext) {
+    // Defensa local adicional: la gestión de rangos queda reservada exclusivamente
+    // a Owners globales. Co-Owners, moderadores, VIP y admins no pueden ejecutarla.
+    if (ctx.isOwner !== true) {
+      return ctx.reply("⛔ Solo los Owners globales pueden modificar rangos.");
+    }
+
     const invokedName = String(ctx.cmdName || "").toLowerCase();
     let role: string;
     let targetCandidateArgs: string[];
