@@ -83,6 +83,23 @@ export default {
       return ctx.reply(auraRoleError("Solo el Owner principal puede asignar el rango Owner."));
     }
 
+    // Asignar Owner requiere una segunda interacción explícita.
+    if (role === "owner" && String(targetCandidateArgs.at(-1) ?? "").toLowerCase() !== "confirmar") {
+      return ctx.reply(
+        auraRoleError(
+          "¿ESTÁS SEGURO DE DAR ACCESO COMPLETO A ESTE USUARIO?\n\n" +
+          "Usa setrole owner solo si eres el propietario del bot. La seguridad es primero.\n" +
+          "Para un alto rango sin acceso a terminal (r) ni eval, usa setrole coowner.\n" +
+          "Para moderación, usa setrole mod. Para usuarios VIP, usa addvip, delvip o setrole vip.\n\n" +
+          "Si confirmas, repite el comando agregando *confirmar* al final: " +
+          (ctx.usedPrefix ?? ".") + "setrole owner @usuario confirmar"
+        )
+      );
+    }
+    if (role === "owner" && targetCandidateArgs.at(-1)?.toLowerCase() === "confirmar") {
+      targetCandidateArgs = targetCandidateArgs.slice(0, -1);
+    }
+
     if (!validRoles.includes(role) || !target) {
       return ctx.reply(
         `Uso: ${ctx.usedPrefix ?? "."}setrole <user|premium|vip|mod|coowner|owner> @usuario/número\nO también: ${ctx.usedPrefix ?? "."}addvip @usuario / ${ctx.usedPrefix ?? "."}delvip @usuario`,
