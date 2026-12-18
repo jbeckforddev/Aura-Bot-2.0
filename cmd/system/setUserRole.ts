@@ -4,6 +4,10 @@ import { jidNormalizedUser } from "baileys";
 import { db } from "../../database/AuraDB.ts";
 import { fytBold } from "../../core/socketText.ts";
 import { t } from "../../src/langs/index.ts";
+import {
+  consumeOwnerRoleConfirmation,
+  requestOwnerRoleConfirmation,
+} from "../../core/ownerRoleConfirmation.ts";
 
 const validRoles = ["user", "premium", "vip", "mod", "coowner", "owner"];
 function auraRoleError(message: string): string {
@@ -98,23 +102,6 @@ export default {
       return ctx.reply(auraRoleError("Solo el Owner principal puede asignar el rango Owner."));
     }
 
-    // Asignar Owner requiere una segunda interacción explícita.
-    if (role === "owner" && String(targetCandidateArgs.at(-1) ?? "").toLowerCase() !== "confirmar") {
-      return ctx.reply(
-        auraRoleConfirm(
-          "¿ESTÁS SEGURO DE DAR ACCESO COMPLETO A ESTE USUARIO?\n\n" +
-          "Usa setrole owner solo si eres el propietario del bot. La seguridad es primero.\n" +
-          "Para un alto rango sin acceso a terminal (r) ni eval, usa setrole coowner.\n" +
-          "Para moderación, usa setrole mod. Para usuarios VIP, usa addvip, delvip o setrole vip.\n\n" +
-          "Si confirmas, repite el comando agregando *confirmar* al final: " +
-          (ctx.usedPrefix ?? ".") + "setrole owner @usuario confirmar"
-        )
-      );
-    }
-    if (role === "owner" && targetCandidateArgs.at(-1)?.toLowerCase() === "confirmar") {
-      targetCandidateArgs = targetCandidateArgs.slice(0, -1);
-    }
-
     if (!validRoles.includes(role) || !target) {
       return ctx.reply(
         `Uso: ${ctx.usedPrefix ?? "."}setrole <user|premium|vip|mod|coowner|owner> @usuario/número\nO también: ${ctx.usedPrefix ?? "."}addvip @usuario / ${ctx.usedPrefix ?? "."}delvip @usuario`,
@@ -126,8 +113,35 @@ export default {
       (ctx as CommandContext & { senderLid?: string; rawSenderLid?: string }).senderLid ??
       (ctx as CommandContext & { rawSenderLid?: string }).rawSenderLid ?? "",
     ).trim().toLowerCase();
-    const targetKey = target.trim().toLowerCase();
-    if (targetKey === actor || (actorLid && targetKey === actorLid)) {
+    const confirmationActor = actorLid || actor;
+
+    // La confirmación es de un solo uso, caduca y queda ligada al Owner y al objetivo.
+    if (role === "owner") {
+      if (String(targetCandidateArgs.at(-1) ?? "").toLowerCase() !== "confirmar") {
+        requestOwnerRoleConfirmation(confirmationActor, target);
+        return ctx.reply(
+          auraRoleConfirm(
+            "¿ESTÁS SEGURO DE DAR ACCESO COMPLETO A ESTE USUARIO?\n\n" +
+            "Usa setrole owner solo si eres el propietario del bot. La seguridad es primero.\n" +
+            "Para un alto rango sin acceso a terminal (r) ni eval, usa setrole coowner.\n" +
+            "Para moderación, usa setrole mod. Para usuarios VIP, usa addvip, delvip o setrole vip.\n\n" +
+            "Para confirmar dentro de 60 segundos, repite: " +
+            (ctx.usedPrefix ?? ".") + "setrole owner @" + target.split("@")[0] + " confirmar"
+          )
+        );
+      }
+      if (!consumeOwnerRoleConfirmation(confirmationActor, target)) {
+        return ctx.reply(
+          auraRoleConfirm(
+            "No hay una confirmación pendiente para este usuario o ya expiró. " +
+            "Vuelve a ejecutar setrole owner para solicitar una nueva confirmación."
+          )
+        );
+      }
+      targetCandidateArgs = targetCandidateArgs.slice(0, -1);
+    }
+
+    if (target.trim().toLowerCase() === actor || (actorLid && target.trim().toLowerCase() === actorLid)) {
       return ctx.reply(auraRoleError("No puedes modificar tu propio rango. Solicita a otro Owner o Co-Owner que lo haga."));
     }
 
@@ -135,7 +149,7 @@ export default {
     if (changed === false) {
       return ctx.reply(auraRoleError("Este usuario tiene un rango protegido declarado en el código y no puede modificarse mediante setrole."));
     }
-    const targetUser = db.getUser(target);
+        const targetUser = db.getUser(target);
     const roleName = role === "coowner" ? "co-owner" : role === "premium" ? "VIP / Premium" : role;
     let text = t("cmd_value0_6d3379fd", { value0: fytBold(t("cmd_gestion_de_roles_c49fbdeb")) });
     text += t("cmd_value0_d3d0980d", { value0: fytBold(t("cmd_rol_actualizado_00d559ac")) });
