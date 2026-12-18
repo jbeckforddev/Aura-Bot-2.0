@@ -74,7 +74,20 @@ export default {
       );
     }
 
-    db.setRole(target, role);
+    const actor = String(ctx.sender ?? "").trim().toLowerCase();
+    const actorLid = String(
+      (ctx as CommandContext & { senderLid?: string; rawSenderLid?: string }).senderLid ??
+      (ctx as CommandContext & { rawSenderLid?: string }).rawSenderLid ?? "",
+    ).trim().toLowerCase();
+    const targetKey = target.trim().toLowerCase();
+    if (targetKey === actor || (actorLid && targetKey === actorLid)) {
+      return ctx.reply("⛔ No puedes modificar tu propio rango. Solicita a otro Owner global que lo haga.");
+    }
+
+    const changed = db.setRole(target, role);
+    if (changed === false) {
+      return ctx.reply("⛔ Este usuario tiene un rango protegido declarado en el código y no puede modificarse mediante setrole.");
+    }
     const targetUser = db.getUser(target);
     const roleName = role === "coowner" ? "co-owner" : role === "premium" ? "VIP / Premium" : role;
     let text = t("cmd_value0_6d3379fd", { value0: fytBold(t("cmd_gestion_de_roles_c49fbdeb")) });
