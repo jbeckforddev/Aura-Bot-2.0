@@ -42,6 +42,7 @@ export function chooseWorkerCard(catalog:readonly GachaCharacter[],owned:ReturnT
 export function discoveryAllowed(group:string):boolean {
   if(!group.endsWith("@g.us"))return false;
   const g=db.getGroup(group);
+  if(Number(((g.data as Record<string,unknown>|undefined)?.workerDisabled)??0)===1)return false;
   return workerDrawAllowed(g.restrictedCommands??g.data?.restrictedCommands,g.catBlocked??g.data?.catBlocked,["rw","roll","randomdraw","random","gacha","rollwaifu","claim","c"]);
 }
 // No network or cross-database transaction here; queue is committed before delivery.
