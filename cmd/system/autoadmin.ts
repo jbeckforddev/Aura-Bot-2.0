@@ -8,11 +8,9 @@ export default {
   name: ["autoadmin", "seradmin", "dameadmin"],
   description: t("cmd_el_bot_te_da_admin_del_grupo_s_8d46524e"),
   category: "system",
-  ownerOnly: true, // 🔒 Solo owners (lo valida tu handler.ts)
+  premiumOnly: true, // 🔒 Solo owners (lo valida tu handler.ts)
   groupOnly: true, // Solo funciona en grupos
   botAdmin: true, // El bot necesita ser admin para poder dar admin
-  hideCmd: true,
-
   async run({
     sock,
     from,
