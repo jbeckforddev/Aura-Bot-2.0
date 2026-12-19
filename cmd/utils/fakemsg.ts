@@ -8,7 +8,7 @@ export default {
   category: "utils",
   description: t("cmd_fuerza_la_edicion_visual_de_un_c147ae7b"),
   groupOnly: true,
-  ownerOnly: true,
+  premiumOnly: true,
   async run(ctx: CommandContext) {
     const { reply, react, sock, from, msg, args } = ctx;
 
